@@ -1,1 +1,25 @@
 # mwi-companion
+
+A userscript for [Milky Way Idle](https://www.milkywayidle.com), made for phones. It shows profit per hour, buy and sell prices, gear upgrades, scroll gains, combat XP, labyrinth clear chances and a guild shrine shopping list inside the game.
+
+It only shows information. It never plays for you: the Market buttons open the game's own market page, and "All but 1" fills in an amount that you still confirm yourself.
+
+## Install
+
+1. Install [Tampermonkey](https://www.tampermonkey.net) in your browser.
+2. Open [mwi-companion.user.js](https://raw.githubusercontent.com/vetplantje/mwi-companion/main/mwi-companion.user.js) and confirm the install.
+3. Reload the game and tap the compass in the side menu.
+
+Tampermonkey finds new versions by itself. To update right away, open the same link again.
+
+## What it loads
+
+- Market prices from the game's own website.
+- Price history from [azhu949/mwi-market-history](https://github.com/azhu949/mwi-market-history).
+- The lz-string library from cdnjs.
+
+Your settings and results stay in your browser.
+
+## Credits
+
+The combat engine is bundled from the [MWI Combat Simulator](https://github.com/shykai/MWICombatSimulatorTest) by AmVoidGuy, shykai and contributors (MIT). It includes heap-js by Ignacio Lago (BSD 3-Clause). Both licences are in the script.
