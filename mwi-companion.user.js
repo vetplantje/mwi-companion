@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI Companion
 // @namespace    https://github.com/vetplantje/mwi-companion
-// @version      1.4.0
+// @version      1.5.0
 // @description  One helper for Milky Way Idle: profit, sell prices, gear, scrolls, combat XP, labyrinth, guild shrines and idle characters. Shows information only; everything in the game stays your own tap.
 // @homepageURL  https://github.com/vetplantje/mwi-companion
 // @updateURL    https://raw.githubusercontent.com/vetplantje/mwi-companion/main/mwi-companion.meta.js
@@ -2444,9 +2444,9 @@ return ENGINE;
      4. Showing it in the game
      ===================================================================== */
 
-  const VERSION = '1.4.0';
+  const VERSION = '1.5.0';
   const SKILL_TYPES = SKILLS.map((s) => '/action_types/' + s);
-  const view = { open: false, row: null, item: null, slot: null, note: '' };
+  const view = { open: false, row: null, item: null, slot: null, note: '', linkNote: '' };
 
   const CSS = `
   .mwc,.mwc *{box-sizing:border-box}
@@ -2996,6 +2996,8 @@ return ENGINE;
     if (document.getElementById('mip-style') || document.getElementById('msp-style')) {
       add('act', 'Turn off the two older scripts', 'MWI Inline Profit and MWI Sell Price Advisor are built into this one, so their numbers now show twice.');
     }
+
+    if (newVersion()) add('info', `Companion ${newVersion()} is out`, 'Tap to update.', 'settings');
 
     const list = queue();
     const cap20 = Number(player.info.offlineHourCap) || 0;
@@ -3556,11 +3558,61 @@ return ENGINE;
     return h + '<p class="mwc-foot">Scrolls do nothing in the Labyrinth or in guild trials. Extra items count at market price, with your saved loadout and drinks.</p>';
   }
 
+  /* ---------- new versions of this script ---------- */
+
+  const SOURCE = 'https://raw.githubusercontent.com/vetplantje/mwi-companion/main/mwi-companion.';
+  const update = Object.assign({ found: '', at: 0 }, store.get('update', {}), { busy: false, error: false });
+  const newVersion = () => (update.found && versionStep(update.found, VERSION) ? update.found : '');
+
+  // Opens Tampermonkey's install page. Nothing is installed without your own tap there.
+  function openInstall() {
+    const a = document.createElement('a');
+    a.href = SOURCE + 'user.js';
+    a.target = '_blank';
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  // go: open the install page right away if there is something new.
+  function checkUpdate(go) {
+    if (update.busy) return;
+    Object.assign(update, { busy: true, error: false });
+    const stop = new AbortController();
+    const late = setTimeout(() => stop.abort(), 15000);
+    fetch(SOURCE + 'meta.js', { cache: 'no-cache', signal: stop.signal })
+      .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+      .then((text) => {
+        const m = /@version\s+(\d+(?:\.\d+)*)/.exec(text);
+        if (!m) throw new Error('no version in the update file');
+        update.found = m[1];
+        if (go && newVersion()) openInstall();
+      })
+      .catch((e) => { update.error = true; console.warn(LOG, 'update check', e); })
+      .finally(() => {
+        clearTimeout(late);
+        Object.assign(update, { busy: false, at: Date.now() });
+        store.set('update', { found: update.found, at: update.at });
+        schedule();
+      });
+  }
+
+  function updateHtml() {
+    const v = newVersion();
+    if (v) {
+      return `<div class="mwc-row"><b class="gold">Version ${esc(v)} is out</b><small>You have ${VERSION}. Confirm the install in Tampermonkey, then reload the game.</small></div>` + button('updateOpen', 'Open the install page', 'mwc-btn main')
+        + `<p class="mwc-foot" style="margin:0 0 10px">Only seeing a page of code? ${button('updateCopy', 'Copy the link', 'mwc-link', ' style="margin:0"')} and paste it in Tampermonkey under Dashboard, Utilities, install from URL.</p>`;
+    }
+    const last = update.error ? 'The check failed. Try again in a minute.' : update.at ? `You have the newest version, ${VERSION}. Checked ${clock(update.at)}.` : `You have version ${VERSION}.`;
+    return button('updateCheck', update.busy ? 'Checking\u2026' : 'Check for updates', 'mwc-btn main') + `<p class="${update.error ? 'mwc-warn' : 'mute'}">${esc(last)}</p>`;
+  }
+
   /* ---------- tab: Settings ---------- */
 
   function settingsTab() {
     const onOff = (key, title) => toggle(key, title, prefs[key] ? 'Shown' : 'Hidden');
-    return '<h3>Prices</h3><div class="mwc-set">' + tradeToggles() + toggle('keep', 'Keep back in sell advice', prefs.keep ? '1 of each item' : 'Nothing', 'wide') + '</div>'
+    return '<h3>Updates</h3>' + updateHtml() + (view.linkNote ? `<p class="up">${esc(view.linkNote)}</p>` : '') + '<h3>Prices</h3><div class="mwc-set">' + tradeToggles() + toggle('keep', 'Keep back in sell advice', prefs.keep ? '1 of each item' : 'Nothing', 'wide') + '</div>'
       + '<h3>In the game</h3><div class="mwc-set">' + onOff('tiles', 'Profit on skill tiles') + onOff('cards', 'Profit card on actions')
       + onOff('market', 'Price advice on the market') + onOff('labBadges', 'Labyrinth advice') + onOff('guild', 'Guild shopping list') + onOff('ranks', 'Next rank on leaderboards') + onOff('names', 'Stop times at character select') + '</div>'
       + '<h3>Help</h3>' + button('report', 'Copy a problem report', 'mwc-btn') + button('save', 'Save game data', 'mwc-btn')
@@ -3625,6 +3677,7 @@ return ENGINE;
 
   function drawPanel() {
     if (!view.open) return;
+    if (Date.now() - update.at > 6 * HOUR_MS) checkUpdate(false);
     if (!panel || !panel.isConnected) {
       panel = document.createElement('div');
       panel.className = 'mwc mwc-panel';
@@ -4169,6 +4222,13 @@ return ENGINE;
     if (what === 'open') { if (view.open) closePanel(); else openPanel(); return; }
     if (what === 'close') { closePanel(); return; }
     if (what === 'goMarket') { try { openMarket(btn, id); } catch (err) { note(err, 'open market'); } return; }
+    if (what === 'updateCheck') { checkUpdate(true); drawPanel(); return; }
+    if (what === 'updateOpen') { openInstall(); return; }
+    if (what === 'updateCopy') {
+      const done = (ok) => { view.linkNote = ok ? 'Link copied.' : 'Copying was blocked by the browser.'; drawPanel(); };
+      if (navigator.clipboard) navigator.clipboard.writeText(SOURCE + 'user.js').then(() => done(true), () => done(false)); else done(false);
+      return;
+    }
     if (what === 'save') { saveGameData(); return; }
     if (what === 'partnerOpen') { openPartner(); return; }
     if (what === 'partnerUpdate') { const g = partner(); if (g && g.news) g.news.button.click(); return; }
@@ -4178,7 +4238,7 @@ return ENGINE;
       if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => done(true), () => done(false)); else done(false);
       return;
     }
-    if (what === 'tab') { prefs.tab = id; view.row = view.slot = null; view.note = ''; }
+    if (what === 'tab') { prefs.tab = id; view.row = view.slot = null; view.note = view.linkNote = ''; }
     else if (what === 'row') view.row = view.row === id ? null : id;
     else if (what === 'slot') view.slot = view.slot === id ? null : id;
     else if (what === 'gearFor') {

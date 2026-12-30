@@ -12,7 +12,7 @@ It only shows information. It never plays for you: the Market buttons open the g
 2. Open [mwi-companion.user.js](https://raw.githubusercontent.com/vetplantje/mwi-companion/main/mwi-companion.user.js) and confirm the install.
 3. Reload the game and tap the compass in the side menu.
 
-Tampermonkey finds new versions by itself. To update right away, open the same link again.
+Tampermonkey finds new versions by itself. To update right away, open the Companion, go to Settings and tap "Check for updates", or open the same link again.
 
 ## Guild tab
 
