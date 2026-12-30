@@ -4,6 +4,8 @@ A userscript for [Milky Way Idle](https://www.milkywayidle.com), made for phones
 
 It only shows information. It never plays for you: the Market buttons open the game's own market page, and "All but 1" fills in an amount that you still confirm yourself.
 
+> **Made for personal use.** I built this for myself and don't offer support for a wider audience, so don't expect help, fixes or new features on request. You're free to use it as you wish. The bundled parts listed under Credits keep their own licences.
+
 ## Install
 
 1. Install [Tampermonkey](https://www.tampermonkey.net) in your browser.
