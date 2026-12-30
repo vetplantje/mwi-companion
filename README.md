@@ -1,6 +1,6 @@
 # mwi-companion
 
-A userscript for [Milky Way Idle](https://www.milkywayidle.com), made for phones. It shows profit per hour, buy and sell prices, gear upgrades, scroll gains, combat XP, labyrinth clear chances and a guild shrine shopping list inside the game.
+A userscript for [Milky Way Idle](https://www.milkywayidle.com), made for phones. It shows profit per hour, buy and sell prices, gear upgrades, scroll gains, combat XP, labyrinth clear chances, the best next gear upgrade per loadout for labyrinth clears, and a guild shrine shopping list inside the game.
 
 It only shows information. It never plays for you: the Market buttons open the game's own market page, and "All but 1" fills in an amount that you still confirm yourself.
 
