@@ -14,6 +14,10 @@ It only shows information. It never plays for you: the Market buttons open the g
 
 Tampermonkey finds new versions by itself. To update right away, open the same link again.
 
+## Guild tab
+
+If a separate guild trial script is installed next to it, the Companion adds a Guild tab with your assignment for the week and tells you when that script has an update. That script is not part of this repo. The Companion only reads the assignment it saved in your browser. Without it, the tab stays hidden.
+
 ## What it loads
 
 - Market prices from the game's own website.

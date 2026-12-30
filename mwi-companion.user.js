@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI Companion
 // @namespace    https://github.com/vetplantje/mwi-companion
-// @version      1.2.2
+// @version      1.3.0
 // @description  One helper for Milky Way Idle: profit, sell prices, gear, scrolls, combat XP, labyrinth, guild shrines and idle characters. Shows information only; everything in the game stays your own tap.
 // @homepageURL  https://github.com/vetplantje/mwi-companion
 // @updateURL    https://raw.githubusercontent.com/vetplantje/mwi-companion/main/mwi-companion.meta.js
@@ -1307,7 +1307,7 @@ return ENGINE;
     buy: 'instant', sell: 'instant', tab: 'now', keep: 1, thin: false, moneySkill: 'all', details: false,
     tiles: true, cards: true, market: true, labBadges: true, ranks: true, names: true,
     goal: 'main', oldGear: 'sell', limit: 'any', gearSkill: 'woodcutting', loadout: '', xpSkill: 'all', labTarget: 0.5,
-    labView: 'rooms', tuneFor: 'all', scrollFor: 'now', guild: true, guildGoal: 'auto', guildAll: false,
+    labView: 'rooms', tuneFor: 'all', scrollFor: 'now', guild: true, partnerFloat: false, guildGoal: 'auto', guildAll: false,
   }, store.get('prefs', {}));
   const savePrefs = () => store.set('prefs', prefs);
 
@@ -1473,7 +1473,8 @@ return ENGINE;
       const text = read.call(this);
       try {
         const ws = this.currentTarget;
-        if (ws instanceof WebSocket && !seen.has(this)) {
+        // Other scripts replace the WebSocket class, so go by what it can do and not by its type.
+        if (ws && typeof ws.send === 'function' && typeof ws.url === 'string' && !seen.has(this)) {
           seen.add(this);
           if (typeof text === 'string' && /milkywayidle\.com/.test(ws.url)
             && (WANTED.test(text.slice(0, 160)) || !/^\{\s*"type"/.test(text))) {
@@ -2111,7 +2112,7 @@ return ENGINE;
      4. Showing it in the game
      ===================================================================== */
 
-  const VERSION = '1.2.2';
+  const VERSION = '1.3.0';
   const SKILL_TYPES = SKILLS.map((s) => '/action_types/' + s);
   const view = { open: false, row: null, item: null, slot: null, note: '' };
 
@@ -2153,6 +2154,7 @@ return ENGINE;
   .mwc-dot.act::before{background:var(--gold)}.mwc-dot.good::before{background:var(--mint)}
   .mwc-row small.in{padding-left:16px}
 
+  .mwc-tidy #mwi-ga-errors:not([open]),.mwc-front #mwi-ga-errors{display:none!important}
   .mwc-ico{flex:none;width:32px;height:32px}
   .mwc-ico.small{width:22px;height:22px;vertical-align:-5px}
   .mwc-item{display:flex;margin:0 0 6px;border-radius:6px;background:var(--card);overflow:hidden}
@@ -2431,6 +2433,186 @@ return ENGINE;
       + ` Prices: ${r.live ? 'live' : esc(clock(r.at * 1000))}.${r.noHistory ? ' Price history could not be loaded.' : ''}</p>`;
   }
 
+  /* ---------- the guild's own trial script ----------
+     Some guilds have a script that hands out the weekly trials. It stays a separate install that updates itself,
+     and none of its code is in here. This only reads the assignment, version and upload times it keeps in this
+     browser. Its login tokens are never read and nothing is sent to its server. */
+
+  const PARTNER_CHECKED = '1.21.2'; // the newest version this was checked with
+  const PARTNER_STORE = 'mwiGuildAssistantCompat:mwiGuildAssistant';
+  const WEEK_MS = 7 * 864e5;
+
+  function partnerRead(name, own) {
+    const mine = own ? `:${(player.guild || {}).id}:${player.id}` : '';
+    try { return JSON.parse(localStorage.getItem(PARTNER_STORE + name + mine)); } catch (e) { return null; }
+  }
+
+  // Which of the first two parts changed says how much to expect: 1.21 to 1.22 can add things, 1.21.2 to 1.21.3 fixes them.
+  function versionStep(now, checked) {
+    const a = String(now).split('.').map(Number);
+    const b = String(checked).split('.').map(Number);
+    for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0) ? (i < 2 ? 'big' : 'small') : '';
+    return '';
+  }
+
+  /* What the saved assignment says about you.
+     state: 'ok', 'none' (nothing for this week yet) or 'unreadable' (the format is not what this expects). */
+  function readPlan(saved, me, now) {
+    let c = saved;
+    try { if (typeof c === 'string') c = JSON.parse(c); } catch (e) { return { state: 'unreadable' }; }
+    if (c == null) return { state: 'none' };
+    const a = c.assignment;
+    const week = a && Date.parse(a.weeklyCycleKey + 'T00:00:00+08:00');
+    if (!(week > 0) || !Array.isArray(a.skillingTrials) || !Array.isArray(a.combatTrials)) return { state: 'unreadable' };
+    if (a.strategyStarted !== true || now < week || now >= week + WEEK_MS) return { state: 'none' };
+
+    const same = (m) => {
+      const id = m && (m.characterId != null ? m.characterId : m.id);
+      return id != null ? String(id) === String(me.id) : Boolean(m) && String(m.name || m.characterName).toLowerCase() === String(me.name).toLowerCase();
+    };
+    const life = a.skillingTrials.find((t) => (t.assignments || []).some(same));
+    const fight = a.combatTrials.find((t) => (t.members || []).some(same));
+    const spare = fight ? null : [...(a.combatReserves || []), ...(a.combatReservePool || [])].find(same) || null;
+    const who = fight ? fight.members.find(same) : spare;
+    const spareFor = spare && (spare.recommendedTrialHrid || spare.trialHrid);
+    const abilities = ((who && who.simulatedAbilities) || []).filter((x) => x && x.abilityHrid).slice()
+      .sort((x, y) => x.slot - y.slot).map((x) => x.abilityHrid);
+    return { state: 'ok', skilling: life ? slugOf(life.trialHrid) : '', combat: fight ? slugOf(fight.trialHrid) : spareFor ? slugOf(spareFor) : '', spare: Boolean(spare), abilities, known: [...a.skillingTrials.flatMap((t) => t.assignments || []), ...a.combatTrials.flatMap((t) => t.members || [])].length };
+  }
+
+  // Everything about the guild script, read at most every few seconds.
+  const partnerSeen = { at: 0, id: null, value: null };
+  function partner() {
+    if (Date.now() - partnerSeen.at < 4000 && partnerSeen.id === player.id) return partnerSeen.value;
+    const box = document.getElementById('mwi-ga-errors');
+    const version = partnerRead('LastRunningVersion');
+    let value = null;
+    if (box || version) {
+      const news = box && box.querySelector('[data-check-update][data-update-available="true"]');
+      const plan = readPlan(partnerRead('AssignmentCache', true), player, Date.now());
+      value = {
+        running: Boolean(box || document.getElementById('mwi-guild-assistant-style')), box,
+        version: String(version || ''), step: version ? versionStep(version, PARTNER_CHECKED) : '',
+        news: news ? { button: news, version: (/\d+(\.\d+)+/.exec(news.title || news.getAttribute('aria-label') || '') || [''])[0] } : null,
+        plan, uploads: { gear: Date.parse(partnerRead('LifeUploadTime', true)), build: Date.parse(partnerRead('CombatUploadTime', true)) },
+      };
+    }
+    Object.assign(partnerSeen, { at: Date.now(), id: player.id, value });
+    return value;
+  }
+
+  const trialName = (slug) => cap(slug.replace(/_/g, ' '));
+  const abilityName = (a) => ((gameData.abilityDetailMap || {})[a] || {}).name || cap(slugOf(a).replace(/_/g, ' '));
+  const loadoutAbilities = (l) => Object.values((l && l.abilityMap) || {}).filter(Boolean);
+  const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+
+  /* Compares the assignment with what you signed up for in the game. */
+  function planCheck() {
+    const g = partner();
+    const t = trialInfo();
+    if (!g || g.plan.state !== 'ok' || !t) return null;
+    const p = g.plan;
+    const l = t.combat ? player.loadouts[(player.member || {}).signedUpCombatLoadoutID] : null;
+    const have = loadoutAbilities(l);
+    const want = p.abilities;
+    const wrong = [];
+    if (p.skilling && t.skilling !== p.skilling) wrong.push('skilling');
+    if (p.combat && !p.spare && t.combat !== p.combat) wrong.push('combat');
+    return {
+      p, t, wrong, loadout: l,
+      missing: l && want.length ? want.filter((a) => !have.includes(a)) : [],
+      extra: l && want.length ? have.filter((a) => !want.includes(a)) : [],
+      fits: want.length ? Object.values(player.loadouts).filter((x) => sameSet(loadoutAbilities(x), want)).map((x) => x.name) : [],
+    };
+  }
+
+  const list2 = (names) => names.join(', ').replace(/, ([^,]*)$/, ' and $1');
+
+  // Lines for the Now tab.
+  function partnerTodo(add) {
+    const g = partner();
+    if (!g) return false;
+    if (g.news) add('good', `Guild script ${g.news.version || 'update'} is out`.replace('update is out', 'has an update'), 'Update it from the Guild tab.', 'trials');
+    if (g.running && g.plan.state === 'unreadable') add('act', 'The guild script changed', 'The Companion can no longer read your assignment. The Guild tab has a message to send to Claude.', 'trials');
+    else if (g.running && g.step === 'big') add('info', `Guild script ${g.version} is new`, 'Your assignment still reads fine. The Guild tab has a message for Claude, to add anything new.', 'trials');
+    const c = planCheck();
+    if (!c || c.t.over) return false;
+    const when = c.t.at ? ` Trials start ${clock(c.t.at)}.` : '';
+    if (c.wrong.length) add('act', `Sign up for ${list2(c.wrong.map((k) => trialName(c.p[k])))}`, `Your guild assigned you there.${when}`, 'trials');
+    if (!c.wrong.includes('combat') && (c.missing.length || c.extra.length)) add('act', `Wrong abilities in ${c.loadout.name}`, `That is the loadout you signed up with.${when}`, 'trials');
+    return true;
+  }
+
+  // Text for a chat with Claude: versions and field names, no names or numbers of anyone.
+  function partnerReport() {
+    const g = partner();
+    let a = partnerRead('AssignmentCache', true);
+    try { if (typeof a === 'string') a = JSON.parse(a); } catch (e) { a = null; }
+    a = (a && a.assignment) || {};
+    const keys = (x) => (x && typeof x === 'object' ? Object.keys(x).filter((k) => /^[a-z]\w*$/i.test(k)).sort() : typeof x);
+    const first = (x) => (Array.isArray(x) ? x[0] : null);
+    const life = first(a.skillingTrials), fight = first(a.combatTrials);
+    return `The guild trial script is now at ${g.version || 'an unknown version'}; the Companion was last checked with ${PARTNER_CHECKED}. Please compare them and update the Companion where needed. I will attach the new script.\n\n`
+      + JSON.stringify({ companion: VERSION, reading: g.plan.state, assignment: keys(a), skillingTrial: keys(life), skillingMember: keys(first(life && life.assignments)), combatTrial: keys(fight), combatMember: keys(first(fight && fight.members)), ability: keys(first((first(fight && fight.members) || {}).simulatedAbilities)) }, null, 1);
+  }
+
+  function trialsTab() {
+    const g = partner();
+    if (!g) return '<p>No guild script found on this page.</p>';
+    if (!g.running) return '<p class="mwc-warn">The guild script is not running on this page. Check that it is switched on in Tampermonkey, then reload the game.</p>';
+    const t = trialInfo();
+    const c = planCheck();
+    let h = '';
+    if (g.news) h += `<div class="mwc-row"><b class="gold">Version ${esc(g.news.version || '')} of the guild script is out</b><small>The button opens Tampermonkey's install page. The game reloads when you come back.</small></div>` + button('partnerUpdate', 'Update the guild script', 'mwc-btn main');
+
+    h += '<h3>Your trials this week</h3>';
+    if (t && t.at) h += `<p>${t.over ? 'This week\'s trials are over.' : `Trials start ${esc(clock(t.at))}.`}</p>`;
+    if (g.plan.state === 'none') h += '<p>Your guild has not published an assignment for this week yet.</p>';
+    else if (g.plan.state === 'unreadable') h += '<p class="mwc-warn">The guild script now saves the assignment in a way the Companion does not know. Its own panel still works. Send the message below to Claude to fix this.</p>';
+    else if (c) {
+      const row = (kind, title) => {
+        const want = c.p[kind], got = c.t[kind];
+        const bad = c.wrong.includes(kind) && !c.t.over;
+        const sub = !want ? (got ? `You signed up for ${trialName(got)}.` : '') : got === want ? 'You are signed up.' : got ? `You signed up for ${trialName(got)} instead.` : 'You are not signed up.';
+        const label = want ? trialName(want) + (kind === 'combat' && c.p.spare ? ' (reserve)' : '') : kind === 'combat' && c.p.spare ? 'Reserve' : 'Not assigned';
+        return `<div class="mwc-row"><span class="mwc-line"><span class="mute">${title}</span><b class="${!want ? 'mute' : got === want ? 'up' : bad ? 'gold' : ''}">${esc(label)}</b></span>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
+      };
+      h += row('skilling', 'Skilling') + row('combat', 'Combat');
+      if (c.p.abilities.length) {
+        const checked = Boolean(c.loadout);
+        h += `<div class="mwc-row"><b>Abilities to bring</b><div class="mwc-chips">${c.p.abilities.map((a, i) => `<span class="${c.missing.includes(a) ? 'new' : ''}">${i + 1} ${icon(a, 'small')}${esc(abilityName(a))}</span>`).join('')}</div>`;
+        if (checked && !c.missing.length && !c.extra.length) h += `<small class="up">${esc(c.loadout.name)}, the loadout you signed up with, has these.</small>`;
+        else if (checked) h += `<small class="gold">${esc(c.loadout.name)}, the loadout you signed up with, ${esc([c.missing.length && 'misses ' + list2(c.missing.map(abilityName)), c.extra.length && 'has ' + list2(c.extra.map(abilityName)) + ' instead'].filter(Boolean).join(' and '))}.</small>`;
+        if (c.fits.length && !(checked && !c.missing.length && !c.extra.length)) h += `<small>You already have these in ${esc(list2(c.fits))}.</small>`;
+        else if (!c.fits.length && !checked) h += '<small>None of your loadouts has exactly these.</small>';
+        h += '</div>';
+      }
+    } else h += '<p>Your guild sign-up has not loaded yet. Open the Guild page once.</p>';
+
+    if (g.box && !g.box.hidden) h += button('partnerOpen', 'Open the guild panel', 'mwc-btn');
+    h += '<div class="mwc-set">' + toggle('partnerFloat', 'Floating guild button', prefs.partnerFloat ? 'Shown' : 'Hidden', 'wide') + '</div>';
+
+    h += '<h3>Guild script</h3>';
+    const sent = (x) => (x > 0 ? clock(x) : 'not yet');
+    h += `<p>Version ${esc(g.version || 'unknown')}. ${g.step ? `The Companion was last checked with ${PARTNER_CHECKED}${g.plan.state === 'unreadable' ? '.' : ', and still reads it fine.'}` : 'The Companion was checked with this version.'}</p>`
+      + `<p class="mute">Last sent to your guild: skilling gear ${esc(sent(g.uploads.gear))}, trial build ${esc(sent(g.uploads.build))}.</p>`;
+    if (g.step || g.plan.state === 'unreadable') h += button('partnerReport', 'Copy a message for Claude', 'mwc-btn') + (view.note ? `<p class="up">${esc(view.note)}</p>` : '');
+    return h + '<p class="mwc-foot">The guild script is a separate install that updates itself. It sends your gear and builds to your guild\'s server; the Companion sends nothing and only shows the assignment that script saved here.</p>';
+  }
+
+  // With the floating button off, the guild panel only shows while it is open. It also makes way for the Companion.
+  function drawPartner() {
+    const off = !prefs.partnerFloat && Boolean(document.getElementById('mwi-ga-errors')) && Boolean(document.querySelector('.mwc-nav'));
+    document.documentElement.classList.toggle('mwc-tidy', off);
+    document.documentElement.classList.toggle('mwc-front', view.open);
+  }
+
+  function openPartner() {
+    const g = partner();
+    if (!g || !g.box) return;
+    closePanel();
+    g.box.open = true;
+  }
   /* ---------- tab: Now ---------- */
 
   function trialInfo() {
@@ -2514,8 +2696,9 @@ return ENGINE;
       add('good', `${u.l.isSell ? 'Undercut' : 'Outbid'}: ${gearName(u.l.itemHrid, u.l.enhancementLevel)}`, `Yours is at ${full(u.l.price)}, the best is ${full(u.best)}.`);
     }
 
+    const planned = partnerTodo(add);
     const t = trialInfo();
-    if (t && !t.over && (!t.skilling || !t.combat)) {
+    if (!planned && t && !t.over && (!t.skilling || !t.combat)) {
       const both = !t.skilling && !t.combat;
       add(both ? 'act' : 'good', both ? 'No guild trial chosen yet' : `No ${t.skilling ? 'combat' : 'skilling'} trial chosen yet`,
         (t.at ? `Trials start ${clock(t.at)}. ` : '') + (both ? 'Joining one gives you 50% more guild tokens.' : `You are signed up for ${cap((t.skilling || t.combat).replace(/_/g, ' '))}.`));
@@ -2753,7 +2936,6 @@ return ENGINE;
     let h = '<div class="mwc-set">' + select('tuneFor', 'Loadout', (jobs.length > 1 ? option('all', `All ${jobs.length} loadouts`, ids.length > 1 ? 'all' : ids[0]) : '') + jobs.map((j) => option(j.id, nameOf(j.id), ids.length > 1 ? 'all' : ids[0])).join(''), 'wide') + '</div>';
     h += tune.running ? progressBar(tune.p) + button('tuneStop', `Stop (${Math.round(tune.p * 100)}%)`, 'mwc-btn') : button('tuneRun', 'Find the best abilities', 'mwc-btn main');
     if (tune.error) h += `<p class="mwc-warn">${esc(tune.error)}</p>`;
-    const abilityName = (a) => (gameData.abilityDetailMap[a] || {}).name || cap(slugOf(a).replace(/_/g, ' '));
     for (const j of jobs) {
       const t = tune.rows[j.id];
       if (!t || !ids.includes(j.id)) continue;
@@ -3012,11 +3194,11 @@ return ENGINE;
       queue: queue().map((a) => a.actionHrid), info: Object.keys(player.info), labSettings: Object.keys(player.setting).filter((k) => /^labyrinth/.test(k)).length,
       labFields: player.lab ? Object.keys(player.lab) : null, guild: player.guild ? Object.keys(player.guild) : null, member: Boolean(player.member), shrines: Object.keys(player.shrineBuffs).length,
       buildings: Object.keys(player.buildings).length, maps: gameData ? Object.keys(gameData).filter((k) => /guild|labyrinth|talisman/i.test(k)) : null,
-      prices: { file: marketTime, failed: marketError }, canOpenMarket: Boolean(gameCore()), icons: Object.keys(sprites).filter((k) => sprites[k]), scrolls: gameData ? scrollList(gameData).length : 0, labSeen, labBase, found, problems: problems.slice(-10),
+      prices: { file: marketTime, failed: marketError }, canOpenMarket: Boolean(gameCore()), icons: Object.keys(sprites).filter((k) => sprites[k]), scrolls: gameData ? scrollList(gameData).length : 0, labSeen, labBase, guildScript: partner() ? [partner().version, partner().plan.state, partner().running] : null, found, problems: problems.slice(-10),
     }, null, 1);
   }
 
-  const TABS = [['now', 'Now', nowTab], ['money', 'Money', moneyTab], ['gear', 'Gear', gearTab], ['scrolls', 'Scrolls', scrollTab], ['combat', 'Combat', combatTab], ['lab', 'Labyrinth', labTab], ['settings', 'Settings', settingsTab]];
+  const TABS = [['now', 'Now', nowTab], ['money', 'Money', moneyTab], ['gear', 'Gear', gearTab], ['scrolls', 'Scrolls', scrollTab], ['combat', 'Combat', combatTab], ['lab', 'Labyrinth', labTab], ['trials', 'Guild', trialsTab], ['settings', 'Settings', settingsTab]];
 
   /* ---------- the panel and its button in the game's menu ---------- */
 
@@ -3028,6 +3210,7 @@ return ENGINE;
     view.open = true;
     view.note = '';
     drawPanel();
+    drawPartner();
     const x = panel && panel.querySelector('.mwc-x');
     if (x) x.focus({ preventScroll: true });
   }
@@ -3035,6 +3218,7 @@ return ENGINE;
   function closePanel() {
     view.open = false;
     if (panel) { panel.remove(); panel = null; }
+    drawPartner();
   }
 
   function drawPanel() {
@@ -3050,11 +3234,12 @@ return ENGINE;
     const sub = player.ready ? `${player.name}${marketTime ? ', prices from ' + clock(marketTime * 1000) : ', waiting for prices'}` : 'Waiting for your character';
     const small = panel.querySelector('.mwc-top small');
     if (small.textContent !== sub) small.textContent = sub;
-    if (!TABS.some((t) => t[0] === prefs.tab)) prefs.tab = 'now'; // a tab from an older version
+    const shown = TABS.filter((t) => t[0] !== 'trials' || partner());
+    if (!shown.some((t) => t[0] === prefs.tab)) prefs.tab = 'now';
     const tabs = panel.querySelector('.mwc-tabs');
-    write(tabs, TABS.map(([id, name]) => [id, iron() && id === 'money' ? 'Best XP' : name]).map(([id, name]) => button('tab', name, '', ` data-id="${id}" role="tab" aria-selected="${prefs.tab === id}"`)).join(''));
+    write(tabs, shown.map(([id, name]) => [id, iron() && id === 'money' ? 'Best XP' : name]).map(([id, name]) => button('tab', name, '', ` data-id="${id}" role="tab" aria-selected="${prefs.tab === id}"`)).join(''));
     const body = panel.querySelector('.mwc-body');
-    const tab = TABS.find((t) => t[0] === prefs.tab) || TABS[0];
+    const tab = shown.find((t) => t[0] === prefs.tab);
     let html;
     if (!gameData || !player.ready) html = '<p>Open a character first. The numbers appear once the game has loaded.</p>';
     else if (!market && tab[0] !== 'settings') html = `<p>${marketError ? 'The price list could not be loaded. It is tried again every 5 minutes.' : 'Loading prices.'}</p>`;
@@ -3550,7 +3735,7 @@ return ENGINE;
     ['market', () => document.querySelectorAll('[class*="MarketplacePanel_marketListings"]').forEach((l) => { if (l.getClientRects().length) drawMarketCard(l); })],
     ['market window', () => marketWindows().forEach(drawMarketWindow)],
     ['labyrinth settings', drawLabSettings], ['labyrinth rooms', drawLabRooms], ['guild shop', drawGuildShop],
-    ['guild exchange', () => document.querySelectorAll('[class*="GuildPanel_exchangeModalContent"]').forEach(drawExchange)], ['leaderboard', drawLeaderboard], ['panel', drawPanel]];
+    ['guild exchange', () => document.querySelectorAll('[class*="GuildPanel_exchangeModalContent"]').forEach(drawExchange)], ['leaderboard', drawLeaderboard], ['guild script', drawPartner], ['panel', drawPanel]];
 
   function pass() {
     timer = 0;
@@ -3563,7 +3748,7 @@ return ENGINE;
     if (player.ready) loadMarket();
     for (const [name, draw] of PARTS) {
       // Without prices and a character the numbers would be wrong, so show only the menu button and the panel.
-      if (!(loaded && player.ready && market) && name !== 'menu' && name !== 'panel') continue;
+      if (!(loaded && player.ready && market) && name !== 'menu' && name !== 'panel' && name !== 'guild script') continue;
       try { draw(); } catch (e) { note(e, name); } // one broken part must not stop the others
     }
     // The game reuses parts of the page, so something drawn earlier can end up on the wrong screen.
@@ -3583,8 +3768,10 @@ return ENGINE;
     if (what === 'close') { closePanel(); return; }
     if (what === 'goMarket') { try { openMarket(btn, id); } catch (err) { note(err, 'open market'); } return; }
     if (what === 'save') { saveGameData(); return; }
-    if (what === 'report') {
-      const text = problemReport();
+    if (what === 'partnerOpen') { openPartner(); return; }
+    if (what === 'partnerUpdate') { const g = partner(); if (g && g.news) g.news.button.click(); return; }
+    if (what === 'report' || what === 'partnerReport') {
+      const text = what === 'report' ? problemReport() : partnerReport();
       const done = (ok) => { view.note = ok ? 'Copied. Paste it in your chat with Claude.' : 'Copying was blocked by the browser.'; drawPanel(); };
       if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => done(true), () => done(false)); else done(false);
       return;
