@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI Companion
 // @namespace    https://github.com/vetplantje/mwi-companion
-// @version      1.6.1
+// @version      1.7.0
 // @description  One helper for Milky Way Idle: profit, sell prices, gear, scrolls, combat XP, labyrinth, guild shrines and idle characters. Shows information only; everything in the game stays your own tap.
 // @homepageURL  https://github.com/vetplantje/mwi-companion
 // @updateURL    https://raw.githubusercontent.com/vetplantje/mwi-companion/main/mwi-companion.meta.js
@@ -1022,6 +1022,29 @@
     return out;
   }
 
+  const LAB_TOKEN = '/items/labyrinth_token';
+
+  // What the Labyrinth Shop sells for tokens: [{ hrid, cost, count, kind }]. Scrolls are used, capes are worn, the rest can be sold.
+  function tokenShop(data) {
+    const scrolls = new Set(scrollList(data).map((s) => s.hrid));
+    return Object.values(data.labyrinthShopItemDetailMap || {})
+      .filter((x) => x.cost && x.cost.itemHrid === LAB_TOKEN && x.cost.count > 0 && data.itemDetailMap[x.itemHrid])
+      .map((x) => ({ hrid: x.itemHrid, cost: x.cost.count, count: x.outputCount || 1, kind: scrolls.has(x.itemHrid) ? 'scroll' : data.itemDetailMap[x.itemHrid].equipmentDetail ? 'gear' : 'sell' }));
+  }
+
+  // What a piece adds per hour to one action, on top of the loadout for it. Null if it does not help or cannot be worn.
+  function pieceGain(base, hrid, what) {
+    const eq = base.data.itemDetailMap[hrid].equipmentDetail;
+    if (!canWear(base.levels, eq) || !Object.keys(gearStats(base.data, hrid, 0, slugOf(what.type))).length) return null;
+    const start = withoutScrolls(skillContext(base, what.type));
+    const swap = withoutScrolls(skillContext(base, what.type, Object.assign({}, start.worn, { [slotOf(base.data, eq)]: { itemHrid: hrid, enhancementLevel: 0 } }), start.drinks));
+    const before = profitWith(start, what, []);
+    const after = profitWith(swap, what, []);
+    if (!before || !after) return null;
+    const diff = (k) => (before[k] == null || after[k] == null ? 0 : after[k] - before[k]);
+    return { coins: diff('profitPerHour'), xp: diff('xpPerHour') };
+  }
+
   // The same context without scrolls that happen to be running, so with and without can be compared.
   function withoutScrolls(ctx) {
     return Object.assign({}, ctx, { buffs: Object.fromEntries(Object.entries(ctx.buffs).filter(([k]) => !/^personal/.test(k))) });
@@ -1560,7 +1583,7 @@ return ENGINE;
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { computeProfit, computeAlchemy, bestAlchemy, rankMoney, skillContext, loadoutFor, loadoutGear, gearBuffs, teaBuffs, gearStats, findUpgrades, rankUpgrades, sellPrice, buyPrice, labSkill, labRate, labChance, labMaxLevel, stepsChance, combatLevel, shrinePlan, creditPlan, creditSources, withBuffs, queueHours, buffTotal, advise, mergeRows, toRow, hoursToSell, fmt, fmtTime, parseCount, combatSetup, combatData, soloZones, combatBuffs, createCombatEngine, marketShare, processingMap, gearBuyPrice, gearSellPrice, scrollList, withoutScrolls, profitWith, lootValue, costOf, creditOffers, abilityPool, talismansFor, talismanBuffs, gearLadder, labSkillGear, combatGear, combatOptions };
+    module.exports = { computeProfit, computeAlchemy, bestAlchemy, rankMoney, skillContext, loadoutFor, loadoutGear, gearBuffs, teaBuffs, gearStats, findUpgrades, rankUpgrades, sellPrice, buyPrice, labSkill, labRate, labChance, labMaxLevel, stepsChance, combatLevel, shrinePlan, creditPlan, creditSources, withBuffs, queueHours, buffTotal, advise, mergeRows, toRow, hoursToSell, fmt, fmtTime, parseCount, combatSetup, combatData, soloZones, combatBuffs, createCombatEngine, marketShare, processingMap, gearBuyPrice, gearSellPrice, scrollList, withoutScrolls, profitWith, lootValue, costOf, creditOffers, abilityPool, talismansFor, talismanBuffs, gearLadder, labSkillGear, combatGear, combatOptions, tokenShop, pieceGain };
     return;
   }
 
@@ -2446,7 +2469,7 @@ return ENGINE;
      4. Showing it in the game
      ===================================================================== */
 
-  const VERSION = '1.6.1';
+  const VERSION = '1.7.0';
   const SKILL_TYPES = SKILLS.map((s) => '/action_types/' + s);
   const view = { open: false, row: null, item: null, slot: null, note: '', linkNote: '' };
 
@@ -3513,7 +3536,69 @@ return ENGINE;
     return out;
   }
 
+  /* The Labyrinth Shop, best first. gains = [{ s, g, on }]: what each scroll adds on the action it is compared for.
+     actions = what a cape is tried on. */
+  function tokenHtml(gains, actions, note) {
+    const shop = tokenShop(gameData);
+    if (!shop.length) return '';
+    const base = baseContext();
+    const have = stock();
+    const tokens = have[LAB_TOKEN] || 0;
+    const byXp = iron();
+    const rows = [];
+    const capes = [];
+    for (const x of shop) {
+      const many = Math.floor(tokens / x.cost);
+      if (x.kind === 'scroll') {
+        const y = gains.find((v) => v.s.hrid === x.hrid);
+        if (!y || !y.g) continue;
+        const main = (byXp ? y.g.xp : y.g.coins) || 0;
+        if (main > 0) rows.push({ x, per: main * x.count / x.cost, total: main * x.count * many, sub: [`Use on ${y.on}`, have[x.hrid] ? `you have ${full(have[x.hrid])}` : ''], many });
+        else if (!byXp && y.g.xp > 0) rows.push({ x, xp: true, per: y.g.xp * x.count / x.cost, total: y.g.xp * x.count * many, sub: [`Use on ${y.on}`, have[x.hrid] ? `you have ${full(have[x.hrid])}` : ''], many });
+      } else if (x.kind === 'sell') {
+        if (byXp) continue;
+        const p = sellPrice(base, x.hrid);
+        const trade = volumeOf(base, x.hrid) * 24;
+        if (p.value > 0) rows.push({ x, per: p.value * x.count / x.cost, total: p.value * x.count * many, sub: ['Sell it' + (p.approx ? ', price is a guess' : ''), many * x.count > trade ? 'more than a day of trade' : ''], many });
+      } else {
+        const owned = Object.values(player.worn).concat(Object.values(player.stacks)).some((i) => i.itemHrid === x.hrid || i.itemHrid === x.hrid + '_refined');
+        if (owned) continue;
+        const best = actions.map((a) => ({ a, g: cached('cape|' + x.hrid + '|' + (a.kind || '') + a.hrid, () => pieceGain(base, x.hrid, a)) })).filter((v) => v.g)
+          .sort((a, b) => (byXp ? b.g.xp - a.g.xp : b.g.coins - a.g.coins))[0];
+        if (best && (byXp ? best.g.xp : best.g.coins) > 0) capes.push({ x, best });
+      }
+    }
+    rows.sort((a, b) => (a.xp ? 1 : 0) - (b.xp ? 1 : 0) || b.per - a.per);
+    const unit = (r) => (byXp || r.xp ? ' XP' : '');
+    const top = rows.find((r) => !r.xp);
+    const open = view.row === 'tokens';
+    let h = `<h3>Best use of lab tokens</h3><p>You have <b class="num">${full(tokens)}</b> ${tokens === 1 ? 'token' : 'tokens'}. ${byXp ? 'XP' : 'Coins'} per token:</p>`;
+    if (!rows.length && !capes.length) h += '<p class="mute">Nothing in the shop helps with this.</p>';
+    for (const r of open ? rows : rows.slice(0, 4)) {
+      h += `<div class="mwc-item"><div class="mwc-row">${icon(r.x.hrid)}<span><span class="mwc-line"><b>${esc(itemName(r.x.hrid))}</b><b class="num ${r === top ? 'up' : r.xp ? 'lav' : ''}">${fmt(r.per)}${unit(r)}</b></span>`
+        + `<small>${esc(r.sub.filter(Boolean).join(', '))}. ${full(r.x.cost)} ${r.x.cost === 1 ? 'token' : 'tokens'}${r.x.count > 1 ? ` for ${r.x.count}` : ''}${r.many ? `; you can get ${full(r.many * r.x.count)}, worth ${fmt(r.total)}${unit(r)}` : ''}.</small></span></div></div>`;
+    }
+    if (rows.length > 4) h += button('row', open ? 'Show fewer' : `Show all ${rows.length}`, 'mwc-btn', ` data-id="tokens" aria-expanded="${open}"`);
+    for (const { x, best } of capes.sort((a, b) => (byXp ? b.best.g.xp - a.best.g.xp : b.best.g.coins - a.best.g.coins))) {
+      const gain = byXp ? best.g.xp : best.g.coins;
+      const even = top ? x.cost * top.per / gain : null;
+      h += `<div class="mwc-item"><div class="mwc-row">${icon(x.hrid)}<span><span class="mwc-line"><b>${esc(itemName(x.hrid))}</b><b class="num up">+${fmt(gain)}${byXp ? ' XP' : ''}/h</b></span>`
+        + `<small>To keep, on ${esc(best.a.name)}. ${full(x.cost)} tokens${tokens < x.cost ? `, ${full(x.cost - tokens)} short` : ''}.${even == null ? '' : even > 2 * 8766 ? ' Too slow to earn back.' : ` Beats ${esc(itemName(top.x.hrid))} after ${longTime(even)} of doing that.`}</small></span></div></div>`;
+    }
+    if (note) h += `<p class="mwc-foot">${note}</p>`;
+    return h + `<p class="mwc-foot">A scroll is only worth this if you use it on the action shown, 30 minutes each. ${byXp ? '' : 'Items to sell count after tax. '}Prices of lab upgrades are not in the game data, so those are not compared.</p><h3>Scrolls</h3>`;
+  }
+
   function scrollTab() {
+    let gains = [];
+    let actions = [];
+    let note = '';
+    const html = scrollBody((list, on, why) => { gains = list; actions = on; note = why || ''; });
+    return html.replace('<!--tokens-->', () => tokenHtml(gains, actions, note));
+  }
+
+  // report(gains, actions, note) hands what was worked out to the token list above it.
+  function scrollBody(report) {
     const scrolls = scrollList(gameData);
     if (!scrolls.length) return '<p class="mwc-warn">The game data does not list any scrolls yet. Reload the page once.</p>';
     const have = stock();
@@ -3529,7 +3614,7 @@ return ENGINE;
     if (!['now', 'best', 'combat'].includes(pick) && !tops.some((r) => idOf(r) === pick)) pick = work && !work.combat ? 'now' : 'best';
     const fightName = fight ? zoneName(fight.zone, fight.tier) : 'no zone known yet';
     let h = '<div class="mwc-set">' + select('scrollFor', 'Compare for', (work && !work.combat ? option('now', 'Now: ' + work.name, pick) : '') + option('best', 'Best use of each scroll', pick) + option('combat', 'Combat: ' + fightName, pick)
-      + tops.map((r) => option(idOf(r), `${cap(slugOf(r.type))}: ${r.name}`, pick)).join(''), 'wide') + '</div>';
+      + tops.map((r) => option(idOf(r), `${cap(slugOf(r.type))}: ${r.name}`, pick)).join(''), 'wide') + (iron() ? '' : tradeToggles()) + '</div><!--tokens-->';
 
     const amount = (g) => (!g ? '<b class="mute">?</b>' : byXp || (!g.coins && g.xp) ? `<b class="num ${tone(g.xp)}">${signed(g.xp)} XP</b>` : `<b class="num ${g.coins ? tone(g.coins) : 'mute'}">${g.coins == null ? 'no price' : g.coins ? signed(g.coins) : '0'}</b>`);
     const row = (s, g, sub, more) => {
@@ -3543,6 +3628,8 @@ return ENGINE;
     const sorted = (list) => list.sort((a, b) => worth(b.g) - worth(a.g) || ((b.g && b.g.xp) || 0) - ((a.g && a.g.xp) || 0));
 
     if (pick === 'combat') {
+      const known = fight && fightGains(fight);
+      report(known ? scrolls.filter((s) => s.works(COMBAT)).map((s) => ({ s, g: known[s.slug], on: fightName })) : [], [], known ? '' : 'Simulate the scrolls below to compare them here too.');
       if (!fight) return h + '<p>Start a fight, or find your best zone on the Combat tab. Then scrolls can be compared here.</p>';
       const g = fightGains(fight);
       h += fights.running ? progressBar(fights.p) + button('scrollStop', `Stop (${Math.round(fights.p * 100)}%)`, 'mwc-btn') : button('scrollRun', g ? 'Simulate again' : 'Simulate the scrolls', 'mwc-btn main');
@@ -3558,12 +3645,13 @@ return ENGINE;
       h += '<p>What one scroll adds in its 30 minutes, on the action where it adds the most.</p>';
       const g = fightGains(fight);
       const list = scrolls.map((s) => {
-        const uses = all.slice(0, 80).filter((r) => s.works(r.type)).map((r) => ({ name: r.name, g: scrollGain([s], r) })).filter((x) => x.g);
+        const uses = all.filter((r) => s.works(r.type)).slice(0, 80).map((r) => ({ name: r.name, g: scrollGain([s], r) })).filter((x) => x.g);
         if (g && g[s.slug]) uses.push({ name: fightName, g: g[s.slug] });
         const plain = (x) => (s.slug === 'wisdom' ? x.g.xp : worth(x.g));
         uses.sort((a, b) => plain(b) - plain(a));
         return { s, uses, g: uses[0] && uses[0].g };
       });
+      report(list.filter((y) => y.uses.length).map((y) => ({ s: y.s, g: y.g, on: y.uses[0].name })), tops, g ? '' : 'To include combat scrolls, pick Combat above and simulate them.');
       for (const x of sorted(list.filter((y) => y.uses.length))) {
         h += row(x.s, x.g, 'Best on ' + x.uses[0].name, () => '<table><tbody>' + x.uses.slice(0, 6).map((u) => `<tr><td>${esc(u.name)}</td><td>${amount(u.g)}</td></tr>`).join('') + '</tbody></table>');
       }
@@ -3572,6 +3660,7 @@ return ENGINE;
     } else {
       const what = pick === 'now' ? work : tops.find((r) => idOf(r) === pick);
       const list = sorted(scrolls.filter((s) => s.works(what.type)).map((s) => ({ s, g: scrollGain([s], what) })));
+      report(list.map((x) => ({ s: x.s, g: x.g, on: what.name })), [what]);
       const base = profitWith(cached('plain|' + what.type, () => withoutScrolls(contextFor(what.type))), what, []);
       h += `<p>${esc(what.name)} ${byXp ? `gives <b class="num">${fmt(base.xpPerHour)} XP/h</b>` : `earns <b class="num ${tone(base.profitPerHour)}">${signed(base.profitPerHour)}/h</b>`} without scrolls. Each scroll adds, in its 30 minutes:</p>`;
       for (const x of list) h += row(x.s, x.g, extraXp(x.g));
