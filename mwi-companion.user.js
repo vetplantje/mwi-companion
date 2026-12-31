@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI Companion
 // @namespace    https://github.com/vetplantje/mwi-companion
-// @version      1.7.0
+// @version      1.7.1
 // @description  One helper for Milky Way Idle: profit, sell prices, gear, scrolls, combat XP, labyrinth, guild shrines and idle characters. Shows information only; everything in the game stays your own tap.
 // @homepageURL  https://github.com/vetplantje/mwi-companion
 // @updateURL    https://raw.githubusercontent.com/vetplantje/mwi-companion/main/mwi-companion.meta.js
@@ -2469,7 +2469,7 @@ return ENGINE;
      4. Showing it in the game
      ===================================================================== */
 
-  const VERSION = '1.7.0';
+  const VERSION = '1.7.1';
   const SKILL_TYPES = SKILLS.map((s) => '/action_types/' + s);
   const view = { open: false, row: null, item: null, slot: null, note: '', linkNote: '' };
 
@@ -3547,6 +3547,7 @@ return ENGINE;
     const byXp = iron();
     const rows = [];
     const capes = [];
+    const unsold = [];
     for (const x of shop) {
       const many = Math.floor(tokens / x.cost);
       if (x.kind === 'scroll') {
@@ -3559,7 +3560,8 @@ return ENGINE;
         if (byXp) continue;
         const p = sellPrice(base, x.hrid);
         const trade = volumeOf(base, x.hrid) * 24;
-        if (p.value > 0) rows.push({ x, per: p.value * x.count / x.cost, total: p.value * x.count * many, sub: ['Sell it' + (p.approx ? ', price is a guess' : ''), many * x.count > trade ? 'more than a day of trade' : ''], many });
+        if (p.value > 0) rows.push({ x, per: p.value * x.count / x.cost, total: p.value * x.count * many, sub: [`Sells for ${fmt(p.value)} each after tax` + (p.approx ? ', a guess' : ''), many * x.count > trade ? 'more than a day of trade' : ''], many });
+        else unsold.push(itemName(x.hrid));
       } else {
         const owned = Object.values(player.worn).concat(Object.values(player.stacks)).some((i) => i.itemHrid === x.hrid || i.itemHrid === x.hrid + '_refined');
         if (owned) continue;
@@ -3576,7 +3578,7 @@ return ENGINE;
     if (!rows.length && !capes.length) h += '<p class="mute">Nothing in the shop helps with this.</p>';
     for (const r of open ? rows : rows.slice(0, 4)) {
       h += `<div class="mwc-item"><div class="mwc-row">${icon(r.x.hrid)}<span><span class="mwc-line"><b>${esc(itemName(r.x.hrid))}</b><b class="num ${r === top ? 'up' : r.xp ? 'lav' : ''}">${fmt(r.per)}${unit(r)}</b></span>`
-        + `<small>${esc(r.sub.filter(Boolean).join(', '))}. ${full(r.x.cost)} ${r.x.cost === 1 ? 'token' : 'tokens'}${r.x.count > 1 ? ` for ${r.x.count}` : ''}${r.many ? `; you can get ${full(r.many * r.x.count)}, worth ${fmt(r.total)}${unit(r)}` : ''}.</small></span></div></div>`;
+        + `<small>${esc(r.sub.filter(Boolean).join(', '))}. ${full(r.x.cost)} ${r.x.cost === 1 ? 'token' : 'tokens'}${r.x.count > 1 ? ` for ${r.x.count}` : ''}${r.many ? `; you can get ${full(r.many * r.x.count)}, worth ${fmt(r.total)}${unit(r)}` : ''}.</small></span></div>${r.x.kind === 'sell' ? goButton(r.x.hrid, 0) : ''}</div>`;
     }
     if (rows.length > 4) h += button('row', open ? 'Show fewer' : `Show all ${rows.length}`, 'mwc-btn', ` data-id="tokens" aria-expanded="${open}"`);
     for (const { x, best } of capes.sort((a, b) => (byXp ? b.best.g.xp - a.best.g.xp : b.best.g.coins - a.best.g.coins))) {
@@ -3585,8 +3587,9 @@ return ENGINE;
       h += `<div class="mwc-item"><div class="mwc-row">${icon(x.hrid)}<span><span class="mwc-line"><b>${esc(itemName(x.hrid))}</b><b class="num up">+${fmt(gain)}${byXp ? ' XP' : ''}/h</b></span>`
         + `<small>To keep, on ${esc(best.a.name)}. ${full(x.cost)} tokens${tokens < x.cost ? `, ${full(x.cost - tokens)} short` : ''}.${even == null ? '' : even > 2 * 8766 ? ' Too slow to earn back.' : ` Beats ${esc(itemName(top.x.hrid))} after ${longTime(even)} of doing that.`}</small></span></div></div>`;
     }
+    if (unsold.length) h += `<p class="mwc-foot">No ${prefs.sell === 'order' ? 'market price' : 'buyers'} right now: ${esc(unsold.join(', '))}.</p>`;
     if (note) h += `<p class="mwc-foot">${note}</p>`;
-    return h + `<p class="mwc-foot">A scroll is only worth this if you use it on the action shown, 30 minutes each. ${byXp ? '' : 'Items to sell count after tax. '}Prices of lab upgrades are not in the game data, so those are not compared.</p><h3>Scrolls</h3>`;
+    return h + `<p class="mwc-foot">A scroll is only worth this if you use it on the action shown, 30 minutes each. ${byXp ? '' : 'Items count at the current market price, after tax. '}Prices of lab upgrades are not in the game data, so those are not compared.</p><h3>Scrolls</h3>`;
   }
 
   function scrollTab() {
