@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI Companion
 // @namespace    https://github.com/vetplantje/mwi-companion
-// @version      1.6.0
+// @version      1.6.1
 // @description  One helper for Milky Way Idle: profit, sell prices, gear, scrolls, combat XP, labyrinth, guild shrines and idle characters. Shows information only; everything in the game stays your own tap.
 // @homepageURL  https://github.com/vetplantje/mwi-companion
 // @updateURL    https://raw.githubusercontent.com/vetplantje/mwi-companion/main/mwi-companion.meta.js
@@ -2446,7 +2446,7 @@ return ENGINE;
      4. Showing it in the game
      ===================================================================== */
 
-  const VERSION = '1.6.0';
+  const VERSION = '1.6.1';
   const SKILL_TYPES = SKILLS.map((s) => '/action_types/' + s);
   const view = { open: false, row: null, item: null, slot: null, note: '', linkNote: '' };
 
@@ -3254,10 +3254,11 @@ return ENGINE;
       const key = r.loadout + '|' + r.zone;
       const open = view.row === key;
       const cost = supplies(r);
-      const costText = iron() ? '' : !cost.lines.length ? 'no food or drinks' : (cost.missing ? 'costs over ' : 'costs ') + fmt(cost.sum) + '/h';
+      const loot = iron() || !r.loot ? null : lootValue(baseContext(), r); // results from before 1.1 have no loot
+      const left = loot == null ? null : loot - cost.sum;
       const real = measured[r.zone + '|' + r.tier];
       h += button('row', `<span class="mwc-line"><b>${esc(zoneName(r.zone, r.tier))}</b><b class="num up">${fmt(xpOf(r))} XP/h</b></span>`
-        + (costText ? `<span class="mwc-line"><small>Food and drinks</small><small class="num gold">${costText}</small></span>` : '')
+        + (left == null ? '' : `<span class="mwc-line"><small>${left < 0 ? 'Loss' : 'Profit'} after food and drinks${cost.missing ? ', some prices unknown' : ''}</small><b class="num ${tone(left)}">${signed(left)}/h</b></span>`)
         + `<small>${several ? esc(combat.names[r.loadout] || '') + '. ' : ''}${r.deaths < 0.05 ? 'No deaths' : Number(r.deaths.toFixed(1)) + ' deaths/h'}`
         + (r.oom > 0.02 ? `, out of mana ${share(r.oom)} of the time` : '') + `.${real ? ` You measured ${fmt(real.xp)}.` : ''}</small>`, 'mwc-row', ` data-id="${esc(key)}" aria-expanded="${open}"`);
       if (!open) return;
@@ -3265,11 +3266,10 @@ return ENGINE;
       if (cost.lines.length) {
         h += `<table><thead><tr><th>Used per hour</th><th></th><th>${iron() ? '' : 'Cost'}</th></tr></thead><tbody>`;
         for (const l of cost.lines) h += `<tr><td>${icon(l.hrid, 'small')} ${esc(itemName(l.hrid))}</td><td class="num">${Number(l.count.toFixed(1))}</td><td class="num">${iron() ? '' : l.cost == null ? 'no price' : fmt(l.cost)}</td></tr>`;
-        if (!iron()) {
-          const loot = lootValue(baseContext(), r);
+        if (left != null) {
           h += `<tr><td><b>Total cost</b></td><td></td><td class="num gold"><b>${fmt(cost.sum)}</b></td></tr>`
             + `<tr><td>Loot, if you sell it all</td><td></td><td class="num">${fmt(loot)}</td></tr>`
-            + `<tr><td><b>Left over</b></td><td></td><td class="num ${tone(loot - cost.sum)}"><b>${signed(loot - cost.sum)}</b></td></tr>`;
+            + `<tr><td><b>${left < 0 ? 'Loss' : 'Profit'}</b></td><td></td><td class="num ${tone(left)}"><b>${signed(left)}</b></td></tr>`;
         }
         h += '</tbody></table>';
       }
@@ -3281,7 +3281,7 @@ return ENGINE;
       h += '</tbody></table></div>';
     });
     return h + (list.length
-      ? `<p class="mwc-foot">Simulated ${esc(clock(combat.at))}. Small differences between zones are luck. Active scrolls are left out.${iron() ? '' : ' Cost is the food and drinks used in the simulation, at market price even if you make them yourself. Tap a zone for the details.'}</p>`
+      ? `<p class="mwc-foot">Simulated ${esc(clock(combat.at))}. Small differences between zones are luck. Active scrolls are left out.${iron() ? '' : ' Profit is the loot if you sell it all, minus the food and drinks used, at market price even if you make them yourself. Tap a zone for the details.'}</p>`
       : combat.running ? '' : '<p class="mwc-foot">Simulates every zone and tier outside dungeons with your levels, gear, abilities, food and buffs. Keep the game open while it runs. All loadouts together take a few minutes.</p>');
   }
 
