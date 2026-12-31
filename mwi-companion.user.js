@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI Companion
 // @namespace    https://github.com/vetplantje/mwi-companion
-// @version      1.5.2
+// @version      1.5.3
 // @description  One helper for Milky Way Idle: profit, sell prices, gear, scrolls, combat XP, labyrinth, guild shrines and idle characters. Shows information only; everything in the game stays your own tap.
 // @homepageURL  https://github.com/vetplantje/mwi-companion
 // @updateURL    https://raw.githubusercontent.com/vetplantje/mwi-companion/main/mwi-companion.meta.js
@@ -623,6 +623,8 @@
 
     const options = [];
     for (const loc in slots) {
+      // Left out on request: a better pouch does make drinks a bit stronger, but it is not skilling gear people shop for.
+      if (loc === '/item_locations/pouch') continue;
       const old = gear[loc];
       // Gear that does nothing for this skill (combat pieces) is swapped, never sold.
       const useful = old && Object.keys(gearStats(data, old.itemHrid, enhOf(old), slug)).length > 0;
@@ -2444,7 +2446,7 @@ return ENGINE;
      4. Showing it in the game
      ===================================================================== */
 
-  const VERSION = '1.5.2';
+  const VERSION = '1.5.3';
   const SKILL_TYPES = SKILLS.map((s) => '/action_types/' + s);
   const view = { open: false, row: null, item: null, slot: null, note: '', linkNote: '' };
 
