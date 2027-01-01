@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI Companion
 // @namespace    https://github.com/vetplantje/mwi-companion
-// @version      1.7.1
+// @version      1.8.0
 // @description  One helper for Milky Way Idle: profit, sell prices, gear, scrolls, combat XP, labyrinth, guild shrines and idle characters. Shows information only; everything in the game stays your own tap.
 // @homepageURL  https://github.com/vetplantje/mwi-companion
 // @updateURL    https://raw.githubusercontent.com/vetplantje/mwi-companion/main/mwi-companion.meta.js
@@ -2469,7 +2469,7 @@ return ENGINE;
      4. Showing it in the game
      ===================================================================== */
 
-  const VERSION = '1.7.1';
+  const VERSION = '1.8.0';
   const SKILL_TYPES = SKILLS.map((s) => '/action_types/' + s);
   const view = { open: false, row: null, item: null, slot: null, note: '', linkNote: '' };
 
@@ -3014,6 +3014,8 @@ return ENGINE;
     return out;
   }
 
+  const finishedTasks = () => Object.values(player.quests).filter((q) => /completed/.test(String(q.status)) || (q.goalCount > 0 && q.currentCount >= q.goalCount)).length;
+
   /* Everything worth knowing at this moment. level: 'act' (do something), 'good' (a chance), 'info'. */
   function todo() {
     const out = [];
@@ -3049,8 +3051,8 @@ return ENGINE;
       else add(left < 3 ? 'act' : 'info', `${c.name} stops at ${clock(s.at)}`, `In ${fmtTime(left)} (${s.why}). ${c.doing ? 'Doing ' + c.doing + '.' : ''}`);
     }
 
-    const done = Object.values(player.quests).filter((q) => /completed/.test(String(q.status)) || (q.goalCount > 0 && q.currentCount >= q.goalCount)).length;
-    if (done) add('act', `${plural(done, 'finished task')} to claim`, 'On the Tasks page.');
+    const done = finishedTasks();
+    if (done) add('act', `${plural(done, 'finished task')} to claim`, 'On the Tasks page.', 'tasks');
 
     const l = iron() ? { collect: 0, under: [] } : listingState();
     if (l.collect) add('act', `${plural(l.collect, 'market listing')} to collect`, 'On the Marketplace, under My Listings.');
@@ -3104,6 +3106,78 @@ return ENGINE;
     return h;
   }
 
+  /* ---------- tab: Tasks ---------- */
+
+  // Task badges: how much faster an action goes while it counts for a task.
+  function taskSpeed(type) {
+    const mults = gameData.enhancementLevelTotalBonusMultiplierTable || [];
+    return Object.values(contextFor(type).worn || {}).reduce((sum, it) => {
+      const eq = (gameData.itemDetailMap[it.itemHrid] || {}).equipmentDetail || {};
+      return sum + (Number((eq.noncombatStats || {}).taskSpeed) || 0) + (Number((eq.noncombatEnhancementBonuses || {}).taskSpeed) || 0) * (mults[enhOf(it)] || 0);
+    }, 0);
+  }
+
+  // Hours for this many actions of a task. The badge multiplies with other speed; r.seconds may already sit at the game's minimum.
+  function taskHours(r, count) {
+    const plain = gameData.actionDetailMap[r.hrid].baseTimeCost / 1e9 / (1 + r.speed);
+    const seconds = Math.max(MIN_ACTION_SECONDS, plain / (1 + taskSpeed(r.type)));
+    return count * seconds / 3600 / (1 + r.efficiency);
+  }
+
+  const openTasks = () => Object.values(player.quests).filter((q) => (!q.category || /random_task/.test(q.category)) && !/completed/.test(String(q.status)) && q.goalCount > (q.currentCount || 0));
+
+  /* Open tasks added up per action or monster: { hrid, monster, parts: [left per task], left }. */
+  function taskTotals() {
+    const sums = {};
+    for (const q of openTasks()) {
+      const hrid = q.actionHrid || q.monsterHrid;
+      if (!hrid) continue;
+      const t = sums[hrid] || (sums[hrid] = { hrid, monster: !q.actionHrid, parts: [], left: 0 });
+      const left = q.goalCount - (q.currentCount || 0);
+      t.parts.push(left);
+      t.left += left;
+    }
+    for (const t of Object.values(sums)) t.parts.sort((a, b) => b - a);
+    return Object.values(sums);
+  }
+
+  // What the queue already holds of one action, or Infinity.
+  const queuedOf = (hrid) => queue().filter((a) => a.actionHrid === hrid).reduce((n, a) => n + (a.hasMaxCount ? Math.max(0, (a.maxCount || 0) - (a.currentCount || 0)) : Infinity), 0);
+
+  function tasksTab() {
+    const done = finishedTasks();
+    const all = taskTotals();
+    let h = done ? `<p class="gold">${plural(done, 'finished task')} to claim on the game's Tasks page.</p>` : '';
+    if (!all.length) return h + '<p>You have no open tasks.</p>';
+    const groups = {};
+    for (const t of all) {
+      const act = gameData.actionDetailMap[t.hrid];
+      const key = t.monster ? 'monsters' : act ? slugOf(act.type) : 'other';
+      const r = act && market ? profitOf(t.hrid) : null;
+      const req = (act && act.levelRequirement) || {};
+      const g = groups[key] || (groups[key] = { key, rows: [], tasks: 0, hours: 0 });
+      const level = player.levels[req.skillHrid];
+      const row = { t, act, level: req.level || 0, low: level != null && level < req.level, hours: r && r.perHour ? taskHours(r, t.left) : null };
+      g.rows.push(row);
+      g.tasks += t.parts.length;
+      g.hours = row.hours == null || g.hours == null ? null : g.hours + row.hours;
+    }
+    const sorted = Object.values(groups).sort((a, b) => (a.key === 'monsters') - (b.key === 'monsters') || b.tasks - a.tasks);
+    for (const g of sorted) {
+      h += `<h3>${esc(cap(g.key))}</h3><p class="mute">${plural(g.tasks, 'task')}${g.hours ? `, ${longTime(g.hours)} in total` : ''}</p>`;
+      for (const { t, act, level, low, hours } of g.rows.sort((a, b) => a.level - b.level || b.t.left - a.t.left)) {
+        const monster = t.monster && (gameData.combatMonsterDetailMap || {})[t.hrid];
+        const name = (act || monster || {}).name || slugOf(t.hrid).split('_').map(cap).join(' ');
+        const sums = t.parts.length > 1 ? `${t.parts.length} tasks: ${t.parts.map(full).join(' + ')}` : '1 task';
+        const queued = t.monster ? 0 : queuedOf(t.hrid);
+        const note = low ? `You need level ${level} for this.` : queued >= t.left ? 'Your queue covers this.' : queued ? `${full(queued)} queued, ${full(t.left - queued)} still to add.` : '';
+        h += `<div class="mwc-row"><span class="mwc-line"><b>${esc(name)}</b><b class="num mwc-big">${full(t.left)}</b></span><small>${esc(sums)}${hours ? `. ${longTime(hours)}` : ''}</small>`
+          + (note ? `<small class="${low || queued < t.left ? 'gold' : 'up'}">${esc(note)}</small>` : '') + '</div>';
+      }
+    }
+    return h + `<p class="mwc-foot">The big number is how many actions${groups.monsters ? ' (or kills)' : ''} are left for all those tasks together.${prefs.cards ? ' Open the action in the game to fill it in with one tap.' : ''}</p>`;
+  }
+
   /* ---------- tab: Money ---------- */
 
   function xpTab() {
@@ -3133,12 +3207,12 @@ return ENGINE;
     const tasks = quests.map((q) => {
       const r = profitOf(q.actionHrid);
       if (!r || !r.canDo) return null;
-      const hours = (q.goalCount - q.currentCount) / r.perHour;
+      const hours = taskHours(r, q.goalCount - q.currentCount);
       let gifts = [];
       try { gifts = JSON.parse(q.itemRewardsJSON || '[]'); } catch (e) { /* no rewards shown */ }
       const coins = gifts.filter((g) => g.itemHrid === COIN).reduce((s, g) => s + g.count, 0);
       const rest = gifts.filter((g) => g.itemHrid !== COIN).map((g) => g.count + ' ' + itemName(g.itemHrid).toLowerCase()).join(', ');
-      return { r, hours, rate: r.profitPerHour == null ? null : r.profitPerHour + coins / hours, left: q.goalCount - q.currentCount, rest };
+      return { r, hours, rate: r.profitPerHour == null ? null : (r.profitPerAction * (q.goalCount - q.currentCount) + coins) / hours, left: q.goalCount - q.currentCount, rest };
     }).filter(Boolean).sort((a, b) => (b.rate || -1e99) - (a.rate || -1e99));
 
     if (!list.length) h += '<p>Nothing with known prices here. Switch buying or selling, or show things you can barely trade.</p>';
@@ -3769,7 +3843,7 @@ return ENGINE;
     }, null, 1);
   }
 
-  const TABS = [['now', 'Now', nowTab], ['money', 'Money', moneyTab], ['gear', 'Gear', gearTab], ['scrolls', 'Scrolls', scrollTab], ['combat', 'Combat', combatTab], ['lab', 'Labyrinth', labTab], ['trials', 'Guild', trialsTab], ['settings', 'Settings', settingsTab]];
+  const TABS = [['now', 'Now', nowTab], ['tasks', 'Tasks', tasksTab], ['money', 'Money', moneyTab], ['gear', 'Gear', gearTab], ['scrolls', 'Scrolls', scrollTab], ['combat', 'Combat', combatTab], ['lab', 'Labyrinth', labTab], ['trials', 'Guild', trialsTab], ['settings', 'Settings', settingsTab]];
 
   /* ---------- the panel and its button in the game's menu ---------- */
 
@@ -3814,7 +3888,7 @@ return ENGINE;
     const tab = shown.find((t) => t[0] === prefs.tab);
     let html;
     if (!gameData || !player.ready) html = '<p>Open a character first. The numbers appear once the game has loaded.</p>';
-    else if (!market && tab[0] !== 'settings') html = `<p>${marketError ? 'The price list could not be loaded. It is tried again every 5 minutes.' : 'Loading prices.'}</p>`;
+    else if (!market && tab[0] !== 'settings' && tab[0] !== 'tasks') html = `<p>${marketError ? 'The price list could not be loaded. It is tried again every 5 minutes.' : 'Loading prices.'}</p>`;
     else {
       try { html = tab[2](); } catch (e) { note(e, 'tab ' + tab[0]); html = '<p class="mwc-warn">This page hit an error. Copy a problem report under Settings and send it to Claude.</p>'; }
     }
@@ -3939,6 +4013,14 @@ return ENGINE;
     return card;
   }
 
+  // Puts the number for all your tasks in the game's own count box. Starting stays your own tap.
+  function taskFill(hrid) {
+    const t = taskTotals().find((x) => x.hrid === hrid);
+    const queued = t ? queuedOf(hrid) : 0;
+    const add = t ? t.left - queued : 0;
+    return add > 0 ? button('taskFill', `Fill in ${full(add)} for ${t.parts.length > 1 ? `your ${t.parts.length} tasks` : 'your task'}${queued ? ` (${full(queued)} queued)` : ''}`, 'mwc-btn', ` data-id="${add}" style="margin:8px 0 0"`) : '';
+  }
+
   function drawActionCards() {
     for (const box of document.querySelectorAll('[class*="SkillActionDetail_regularComponent"]')) {
       const old = box.querySelector('.mwc-act');
@@ -3946,7 +4028,7 @@ return ENGINE;
       const r = hrid && profitOf(hrid);
       if (!r) { if (old) old.remove(); continue; }
       const input = box.querySelector('[class*="maxActionCountInput"] input');
-      write(placeCard(box, 'mwc-act', box.querySelector('[class*="SkillActionDetail_actionContainer"]')), cardHtml(r, parseCount(input && input.value)));
+      write(placeCard(box, 'mwc-act', box.querySelector('[class*="SkillActionDetail_actionContainer"]')), cardHtml(r, parseCount(input && input.value)) + (input ? taskFill(hrid) : ''));
     }
     for (const box of document.querySelectorAll('[class*="SkillActionDetail_alchemyComponent"]')) {
       const old = box.querySelector('.mwc-alch');
@@ -4336,6 +4418,12 @@ return ENGINE;
     e.stopPropagation();
     const { mwc: what, id } = btn.dataset;
     if (what === 'allButOne') { fillAllButOne(btn); return; }
+    if (what === 'taskFill') {
+      const box = btn.closest('[class*="SkillActionDetail_regularComponent"]');
+      const input = box && box.querySelector('[class*="maxActionCountInput"] input');
+      if (input) typeInto(input, id);
+      return;
+    }
     if (what === 'open') { if (view.open) closePanel(); else openPanel(); return; }
     if (what === 'close') { closePanel(); return; }
     if (what === 'goMarket') { try { openMarket(btn, id); } catch (err) { note(err, 'open market'); } return; }
