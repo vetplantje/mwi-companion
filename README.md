@@ -1,6 +1,6 @@
 # mwi-companion
 
-A userscript for [Milky Way Idle](https://www.milkywayidle.com), made for phones. It shows profit per hour, buy and sell prices, gear upgrades, scroll gains, the best use of labyrinth tokens, combat XP, labyrinth clear chances, the best next gear upgrade per loadout for labyrinth clears, a guild shrine shopping list, and how many actions your open tasks need in total, inside the game.
+A userscript for [Milky Way Idle](https://www.milkywayidle.com), made for phones. It shows profit per hour, buy and sell prices, gear upgrades, scroll gains, the best use of labyrinth tokens, combat XP, which ability book gives the most XP or profit for its price, labyrinth clear chances, the best next gear upgrade per loadout for labyrinth clears, a guild shrine shopping list, and how many actions your open tasks need in total, inside the game.
 
 It only shows information. It never plays for you: the Market buttons open the game's own market page, and "All but 1" and "Fill in … for your tasks" fill in an amount that you still confirm yourself.
 
@@ -14,9 +14,18 @@ It only shows information. It never plays for you: the Market buttons open the g
 
 Tampermonkey finds new versions by itself. To update right away, open the Companion, go to Settings and tap "Check for updates", or open the same link again.
 
-## Guild tab
+## Where things are
 
-If a separate guild trial script is installed next to it, the Companion adds a Guild tab with your assignment for the week and tells you when that script has an update. That script is not part of this repo. The Companion only reads the assignment it saved in your browser. Without it, the tab stays hidden.
+- **Now**: what needs doing, and shortcuts to the most common questions.
+- **Skills**: profit, tasks, gear and scrolls.
+- **Combat**: the best zone, and which ability to level.
+- **Labyrinth**: rooms, gear, abilities and what to buy with tokens.
+- **Guild**: shrine shopping list and trials.
+- **Settings**: the button next to the close button.
+
+## Guild trials
+
+If a separate guild trial script is installed next to it, the Companion adds a Trials page under Guild with your assignment for the week and tells you when that script has an update. That script is not part of this repo. The Companion only reads the assignment it saved in your browser. Without it, the page stays hidden.
 
 ## What it loads
 

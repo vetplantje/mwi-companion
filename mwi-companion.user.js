@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MWI Companion
 // @namespace    https://github.com/vetplantje/mwi-companion
-// @version      1.8.0
-// @description  One helper for Milky Way Idle: profit, sell prices, gear, scrolls, combat XP, labyrinth, guild shrines and idle characters. Shows information only; everything in the game stays your own tap.
+// @version      2.0.0
+// @description  One helper for Milky Way Idle: profit, sell prices, gear, scrolls, combat XP, ability upgrades, labyrinth, guild shrines and idle characters. Shows information only; everything in the game stays your own tap.
 // @homepageURL  https://github.com/vetplantje/mwi-companion
 // @updateURL    https://raw.githubusercontent.com/vetplantje/mwi-companion/main/mwi-companion.meta.js
 // @downloadURL  https://raw.githubusercontent.com/vetplantje/mwi-companion/main/mwi-companion.user.js
@@ -1288,6 +1288,52 @@
     return [d && d + 'd', h && h + 'h', !d && m && m + 'm'].filter(Boolean).join(' ');
   }
 
+  /* ---------- ability books ---------- */
+
+  // ability -> the book that levels it
+  function abilityBooks(data) {
+    const out = {};
+    for (const i of Object.values(data.itemDetailMap)) {
+      const b = i.abilityBookDetail;
+      if (b && b.abilityHrid && b.experienceGain > 0) out[b.abilityHrid] = { hrid: i.hrid, xp: b.experienceGain };
+    }
+    return out;
+  }
+
+  /* What it takes to raise one learned ability ({ level, experience }) by a number of levels with books.
+     value counts every book at market price, also the ones you have, because you could sell those.
+     coins is what you still have to pay. Both are null without a price. */
+  function bookCost(ctx, ability, book, levels, have) {
+    const table = ctx.data.levelExperienceTable || [];
+    const to = Math.min(table.length - 1, ability.level + levels);
+    if (!book || !(to > ability.level) || !(table[to] > 0)) return null;
+    const known = typeof ability.experience === 'number';
+    const books = Math.ceil(Math.max(0, table[to] - (known ? ability.experience : table[ability.level])) / book.xp);
+    const buy = Math.max(0, books - (have || 0));
+    const p = buyPrice(ctx, book.hrid);
+    const cost = (n) => {
+      if (p.value == null) return null;
+      const live = ctx.buy === 'order' ? null : costOf(ctx, book.hrid, n);
+      return live ? live.coins : p.value * n;
+    };
+    const live = ctx.buy === 'order' ? null : costOf(ctx, book.hrid, buy);
+    return { to, levels: to - ability.level, books, buy, have: have || 0, value: cost(books), coins: cost(buy), approx: p.approx, known, enough: !live || live.enough };
+  }
+
+  /* Average and uncertainty of repeated simulations, and what the higher ability level adds per level.
+     base, more = the same figure from each run. */
+  function gainPerLevel(base, more, step) {
+    const stat = (list) => {
+      const avg = list.reduce((a, b) => a + b, 0) / list.length;
+      return { avg, err2: list.reduce((a, b) => a + (b - avg) ** 2, 0) / Math.max(1, list.length - 1) / list.length };
+    };
+    const a = stat(base);
+    const b = stat(more);
+    const gain = (b.avg - a.avg) / step;
+    const err = Math.sqrt(a.err2 + b.err2) / step;
+    return { base: a.avg, gain, err, clear: gain > 2 * err };
+  }
+
   /* ---------- combat: turning your character into a simulation ---------- */
 
   const COMBAT_SKILLS = ['stamina', 'intelligence', 'attack', 'melee', 'defense', 'ranged', 'magic'];
@@ -1583,7 +1629,7 @@ return ENGINE;
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { computeProfit, computeAlchemy, bestAlchemy, rankMoney, skillContext, loadoutFor, loadoutGear, gearBuffs, teaBuffs, gearStats, findUpgrades, rankUpgrades, sellPrice, buyPrice, labSkill, labRate, labChance, labMaxLevel, stepsChance, combatLevel, shrinePlan, creditPlan, creditSources, withBuffs, queueHours, buffTotal, advise, mergeRows, toRow, hoursToSell, fmt, fmtTime, parseCount, combatSetup, combatData, soloZones, combatBuffs, createCombatEngine, marketShare, processingMap, gearBuyPrice, gearSellPrice, scrollList, withoutScrolls, profitWith, lootValue, costOf, creditOffers, abilityPool, talismansFor, talismanBuffs, gearLadder, labSkillGear, combatGear, combatOptions, tokenShop, pieceGain };
+    module.exports = { computeProfit, computeAlchemy, bestAlchemy, rankMoney, skillContext, loadoutFor, loadoutGear, gearBuffs, teaBuffs, gearStats, findUpgrades, rankUpgrades, sellPrice, buyPrice, labSkill, labRate, labChance, labMaxLevel, stepsChance, combatLevel, shrinePlan, creditPlan, creditSources, withBuffs, queueHours, buffTotal, advise, mergeRows, toRow, hoursToSell, fmt, fmtTime, parseCount, combatSetup, combatData, soloZones, combatBuffs, createCombatEngine, marketShare, processingMap, gearBuyPrice, gearSellPrice, scrollList, withoutScrolls, profitWith, lootValue, costOf, creditOffers, abilityPool, talismansFor, talismanBuffs, gearLadder, labSkillGear, combatGear, combatOptions, tokenShop, pieceGain, abilityBooks, bookCost, gainPerLevel };
     return;
   }
 
@@ -1603,7 +1649,7 @@ return ENGINE;
     buy: 'instant', sell: 'instant', tab: 'now', keep: 1, thin: false, moneySkill: 'all', details: false,
     tiles: true, cards: true, market: true, labBadges: true, ranks: true, names: true,
     goal: 'main', oldGear: 'sell', limit: 'any', gearSkill: 'woodcutting', loadout: '', xpSkill: 'all', labTarget: 0.5,
-    labView: 'rooms', tuneFor: 'all', scrollFor: 'now', guild: true, partnerFloat: false, guildGoal: 'auto', guildAll: false, labPick: 'value',
+    pages: {}, abilLoadout: '', abilZone: 'auto', abilStep: 5, abilGoal: 'xp', tuneFor: 'all', scrollFor: 'now', guild: true, partnerFloat: false, guildGoal: 'auto', guildAll: false, labPick: 'value',
   }, store.get('prefs', {}));
   const savePrefs = () => store.set('prefs', prefs);
 
@@ -2130,6 +2176,7 @@ return ENGINE;
   const tune = { rows: {}, at: 0, sig: '', running: false, p: 0, error: '', stop: null }; // rows: loadout id -> { now, best, rows }
   const outfit = { rows: {}, at: 0, sig: '', running: false, p: 0, error: '', stop: null }; // rows: loadout id -> { rooms, items }
   const fights = { rows: {}, at: 0, sig: '', running: false, p: 0, error: '', stop: null }; // rows: scroll buff or 'base' -> engine row
+  const lift = { rows: {}, meta: null, at: 0, sig: '', running: false, p: 0, error: '', stop: null }; // rows: 'ability#run' -> engine row
   let measured = {};    // 'zone|tier' -> { xp, hours, at }
   let session = null;   // the fight being measured now
   let combatFor = null; // character the saved results belong to
@@ -2137,7 +2184,7 @@ return ENGINE;
   function loadCombat() {
     if (combatFor === player.id) return;
     combatFor = player.id;
-    for (const x of [combat, lab, tune, outfit, fights, mapRooms]) if (x.stop) x.stop();
+    for (const x of [combat, lab, tune, outfit, fights, lift, mapRooms]) if (x.stop) x.stop();
     mapRooms.rows = {};
     const c = store.get('combat.' + player.id, {});
     Object.assign(combat, { rows: {}, names: {}, at: 0, sig: '', error: '' }, c.combat);
@@ -2145,6 +2192,7 @@ return ENGINE;
     Object.assign(tune, { rows: {}, at: 0, sig: '', error: '' }, c.tune);
     Object.assign(outfit, { rows: {}, at: 0, sig: '', error: '' }, c.outfit);
     Object.assign(fights, { rows: {}, at: 0, sig: '', error: '' }, c.fights);
+    Object.assign(lift, { rows: {}, meta: null, at: 0, sig: '', error: '' }, c.lift);
     measured = c.measured || {};
     session = null;
   }
@@ -2154,7 +2202,8 @@ return ENGINE;
       combat: { rows: combat.rows, names: combat.names, at: combat.at, sig: combat.sig },
       lab: { rows: lab.rows, at: lab.at, sig: lab.sig }, tune: { rows: tune.rows, at: tune.at, sig: tune.sig },
       outfit: { rows: outfit.rows, at: outfit.at, sig: outfit.sig },
-      fights: { rows: fights.rows, at: fights.at, sig: fights.sig }, measured,
+      fights: { rows: fights.rows, at: fights.at, sig: fights.sig },
+      lift: { rows: lift.rows, meta: lift.meta, at: lift.at, sig: lift.sig }, measured,
     });
   }
 
@@ -2356,7 +2405,7 @@ return ENGINE;
 
   /* ---------- scrolls in combat ---------- */
 
-  // The fight that scrolls are compared in: what you are fighting, else the best zone found on the Combat tab.
+  // The fight that scrolls are compared in: what you are fighting, else the best zone found under Combat.
   function scrollFight() {
     const a = queue().find((x) => x.actionHrid && (gameData.actionDetailMap[x.actionHrid] || {}).type === COMBAT);
     const info = a && gameData.actionDetailMap[a.actionHrid].combatZoneInfo;
@@ -2371,13 +2420,57 @@ return ENGINE;
     refreshFromPage();
     const f = scrollFight();
     const setup = f && combatInput(f.loadout);
-    if (!setup || setup.error) { fights.error = setup ? setup.error : 'Start a fight, or find your best zone on the Combat tab first.'; return; }
+    if (!setup || setup.error) { fights.error = setup ? setup.error : 'Start a fight, or find your best zone under Combat first.'; return; }
     const buffs = combatBuffs(player.buffs);
     const one = { zone: f.zone, tier: f.tier, player: setup.player };
     const jobs = [Object.assign({ id: 'base', buffs }, one)];
     for (const s of scrollList(gameData)) if (FIGHT_SCROLLS.includes(s.slug)) jobs.push(Object.assign({ id: s.slug, buffs: [...buffs, Object.assign({}, s.buff, { duration: 0 })] }, one));
     fights.sig = fightSignature(f);
     launch(fights, 'compare', { hours: 120 }, 'jobs', jobs, (row) => { fights.rows[row.id] = row; });
+  }
+
+  /* ---------- which ability to level ---------- */
+
+  const LIFT = { step: 40, runs: 8, hours: 50 }; // one level changes less than luck does, so a big step is tried and divided
+
+  // The loadout and zone abilities are compared in: what you chose, else where you fight, else the best zone found.
+  function liftPlace() {
+    const loadouts = combatLoadouts().map((l) => String(l.id));
+    const f = scrollFight();
+    const loadout = prefs.abilLoadout === 'now' || loadouts.includes(prefs.abilLoadout) ? prefs.abilLoadout : f && (f.loadout === 'now' || loadouts.includes(f.loadout)) ? f.loadout : loadouts[0] || 'now';
+    const best = {};
+    for (const r of Object.values(combat.rows)) if (r.loadout === loadout && r.total > 0 && (!best[r.zone] || r.total > best[r.zone].total)) best[r.zone] = r;
+    const zones = Object.values(best).sort((a, b) => b.total - a.total).slice(0, 10).map((r) => ({ zone: r.zone, tier: r.tier }));
+    const a = queue().find((x) => (gameData.actionDetailMap[x.actionHrid] || {}).type === COMBAT);
+    if (f && a && a.actionHrid === f.zone && !zones.some((z) => z.zone === f.zone && z.tier === f.tier)) zones.unshift({ zone: f.zone, tier: f.tier });
+    const auto = a && f && a.actionHrid === f.zone ? zones.find((z) => z.zone === f.zone && z.tier === f.tier) : zones[0];
+    const at = zones.find((z) => z.zone + '|' + z.tier === prefs.abilZone) || auto || null;
+    return { loadout, zones, at };
+  }
+
+  // Everything that matters except levels: those creep up while you fight, and the gain per level hardly changes with them.
+  const liftSignature = (place, setup) => signature([place.loadout, place.at, Object.assign({}, setup.player, { abilities: setup.player.abilities.map((a) => a && [a.hrid, a.triggers]) }, Object.fromEntries(COMBAT_SKILLS.map((k) => [k + 'Level', 0])))]);
+  const liftLevels = (pl) => Object.fromEntries([...COMBAT_SKILLS.map((k) => [k, pl[k + 'Level']]), ...pl.abilities.filter(Boolean).map((a) => [a.hrid, a.level])]);
+
+  function startLift() {
+    refreshFromPage();
+    const place = liftPlace();
+    const setup = combatInput(place.loadout);
+    if (setup.error || !place.at) { lift.error = setup.error || 'Find your best zone first.'; return; }
+    const top = (gameData.levelExperienceTable || []).length - 1;
+    const buffs = combatBuffs(player.buffs);
+    const mine = setup.player.abilities.filter((a) => a && top > a.level);
+    const steps = Object.fromEntries(mine.map((a) => [a.hrid, Math.min(LIFT.step, top - a.level)]));
+    const jobs = [];
+    const job = (id, pl) => jobs.push({ id, zone: place.at.zone, tier: place.at.tier, player: pl, buffs });
+    for (let run = 0; run < LIFT.runs; run++) {
+      job('base#' + run, setup.player);
+      job('base#' + (run + LIFT.runs), setup.player);
+      for (const a of mine) job(a.hrid + '#' + run, Object.assign({}, setup.player, { abilities: setup.player.abilities.map((x) => (x === a ? Object.assign({}, a, { level: a.level + steps[a.hrid] }) : x)) }));
+    }
+    lift.sig = liftSignature(place, setup);
+    lift.meta = { steps, levels: liftLevels(setup.player) };
+    launch(lift, 'compare', { hours: LIFT.hours }, 'jobs', jobs, (row) => { const { id, tier, total, used, kills, loot } = row; lift.rows[id] = { tier, total, used, kills, loot }; });
   }
 
   function startLab() {
@@ -2469,9 +2562,9 @@ return ENGINE;
      4. Showing it in the game
      ===================================================================== */
 
-  const VERSION = '1.8.0';
+  const VERSION = '2.0.0';
   const SKILL_TYPES = SKILLS.map((s) => '/action_types/' + s);
-  const view = { open: false, row: null, item: null, slot: null, note: '', linkNote: '' };
+  const view = { open: false, row: null, item: null, slot: null, opts: false, about: false, note: '', linkNote: '' };
 
   const CSS = `
   .mwc,.mwc *{box-sizing:border-box}
@@ -2492,10 +2585,34 @@ return ENGINE;
   .mwc-top div{flex:1;min-width:0}
   .mwc-top small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .mwc-x{width:48px;height:48px;border:0;background:none;font-size:22px;line-height:1}
-  .mwc-tabs{display:flex;gap:4px;overflow-x:auto;padding:8px 12px 0;border-bottom:2px solid var(--line);flex:none;scrollbar-width:none}
-  .mwc-tabs::-webkit-scrollbar{display:none}
-  .mwc-tabs button{flex:none;min-height:44px;padding:0 14px;border:0;border-radius:6px 6px 0 0;background:var(--card);font-weight:500}
+  .mwc-x svg{width:22px;height:22px;vertical-align:middle}
+  .mwc-x[aria-pressed=true]{color:var(--mint)}
+  .mwc-tabs{display:flex;gap:4px;padding:6px 12px 8px;border-bottom:1px solid var(--line);flex:none}
+  .mwc-tabs:empty{padding:0 0 6px}
+  .mwc-tabs button{flex:1 1 auto;min-width:0;min-height:44px;padding:0 6px;border:0;border-radius:6px;background:var(--card);font-weight:600}
   .mwc-tabs button[aria-selected=true]{background:var(--blue)}
+  .mwc-main{display:flex;flex:none;border-top:1px solid var(--line);background:#1d1f2e;padding-bottom:env(safe-area-inset-bottom)}
+  .mwc-main button{flex:1 1 0;min-width:0;min-height:56px;padding:6px 0 4px;border:0;border-top:3px solid transparent;background:none;color:var(--mute);font-size:12px;font-weight:600}
+  .mwc-main svg{display:block;width:24px;height:24px;margin:0 auto 2px}
+  .mwc-main button[aria-current=true]{color:var(--text);border-top-color:var(--mint)}
+  .mwc .mwc-fold{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;margin:0 0 10px;padding:4px 12px;border:1px solid var(--line);border-radius:6px;background:none;text-align:left}
+  .mwc-fold>span{flex:1;min-width:0;font-size:13px;color:var(--mute)}
+  .mwc-fold>b{flex:none;color:var(--lav)}
+  .mwc-fold::after,.mwc-drop::after{content:"";flex:none;width:8px;height:8px;margin:-4px 4px 0;border:solid var(--lav);border-width:0 2px 2px 0;transform:rotate(45deg)}
+  .mwc-fold[aria-expanded=true]::after{margin-top:4px;transform:rotate(225deg)}
+  .mwc-fold[aria-expanded=true]{margin-bottom:6px}
+  .mwc-about{margin-top:16px}
+  .mwc-about .mwc-foot{margin:0 0 10px;font-size:13px}
+  .mwc-asks{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px}
+  .mwc-asks button{min-height:52px;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--card);text-align:left;font-weight:600}
+  .mwc .mwc-switch{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .mwc-switch i{flex:none;position:relative;width:40px;height:24px;border-radius:12px;background:#4b4f6e}
+  .mwc-switch i::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff}
+  .mwc-switch[aria-pressed=true] i{background:#1f9d7f}
+  .mwc-switch[aria-pressed=true] i::after{left:19px}
+  .mwc-flip{position:relative;padding-right:30px!important}
+  .mwc-flip::after{content:"\\21C4";position:absolute;right:10px;top:50%;transform:translateY(-50%);color:var(--lav)}
+  .mwc-body>.mwc-card{max-width:none;margin:0}
   .mwc-body{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:12px 12px 32px}
   .mwc-body h3{margin:20px 0 8px;font-size:16px;font-weight:600;color:var(--lav)}
   .mwc-body h3:first-child{margin-top:0}
@@ -2613,7 +2730,15 @@ return ENGINE;
   }
 
   const button = (act, html, cls, extra) => `<button type="button" class="${cls || ''}" data-mwc="${act}"${extra || ''}>${html}</button>`;
-  const toggle = (act, title, value, cls) => button(act, `<small>${esc(title)}</small><b>${esc(value)}</b>`, cls);
+  const toggle = (act, title, value, cls) => button(act, `<small>${esc(title)}</small><b>${esc(value)}</b>`, 'mwc-flip ' + (cls || ''));
+  const onOff = (key, title) => button(key, `<b>${esc(title)}</b><i></i>`, 'mwc-switch wide', ` aria-pressed="${Boolean(prefs[key])}"`);
+  // Settings of a page on one line; they open with a tap. say = the current choices in words.
+  const options = (say, controls) => button('opts', `<span>${esc(cap(say.filter(Boolean).join(', ')))}</span><b>Change</b>`, 'mwc-fold', ` aria-expanded="${view.opts}"`) + (view.opts ? `<div class="mwc-set">${controls}</div>` : '');
+  const sayBuy = () => (prefs.buy === 'order' ? 'buy with orders' : 'buy instantly');
+  const saySell = () => (prefs.sell === 'order' ? 'sell with listings' : 'sell instantly');
+  const tradeOptions = () => (iron() ? '' : options([sayBuy(), saySell()], tradeToggles()));
+  // The explanation under a page, folded so the answers stay in view.
+  const about = (...lines) => `<div class="mwc-about">${button('about', '<span>How this is worked out</span>', 'mwc-fold', ` aria-expanded="${view.about}"`)}${view.about ? lines.filter(Boolean).map((t) => `<p class="mwc-foot">${t}</p>`).join('') : ''}</div>`;
   const option = (v, t, now) => `<option value="${esc(v)}"${String(v) === String(now) ? ' selected' : ''}>${esc(t)}</option>`;
   const select = (key, label, options, cls) => `<select data-mwc-pick="${key}" aria-label="${esc(label)}" class="${cls || ''}">${options}</select>`;
   const tradeToggles = () => toggle('buy', 'Buying', prefs.buy === 'order' ? 'With buy orders' : 'Instantly') + toggle('sell', 'Selling', prefs.sell === 'order' ? 'With listings' : 'Instantly');
@@ -2888,13 +3013,13 @@ return ENGINE;
 
   const list2 = (names) => names.join(', ').replace(/, ([^,]*)$/, ' and $1');
 
-  // Lines for the Now tab.
+  // Lines for the Now page.
   function partnerTodo(add) {
     const g = partner();
     if (!g) return false;
-    if (g.news) add('good', `Guild script ${g.news.version || 'update'} is out`.replace('update is out', 'has an update'), 'Update it from the Guild tab.', 'trials');
-    if (g.running && g.plan.state === 'unreadable') add('act', 'The guild script changed', 'The Companion can no longer read your assignment. The Guild tab has a message to send to Claude.', 'trials');
-    else if (g.running && g.step === 'big') add('info', `Guild script ${g.version} is new`, 'Your assignment still reads fine. The Guild tab has a message for Claude, to add anything new.', 'trials');
+    if (g.news) add('good', `Guild script ${g.news.version || 'update'} is out`.replace('update is out', 'has an update'), 'Update it under Guild, Trials.', 'trials');
+    if (g.running && g.plan.state === 'unreadable') add('act', 'The guild script changed', 'The Companion can no longer read your assignment. Guild, Trials has a message to send to Claude.', 'trials');
+    else if (g.running && g.step === 'big') add('info', `Guild script ${g.version} is new`, 'Your assignment still reads fine. Guild, Trials has a message for Claude, to add anything new.', 'trials');
     const c = planCheck();
     if (!c || c.t.over) return false;
     const when = c.t.at ? ` Trials start ${clock(c.t.at)}.` : '';
@@ -2950,7 +3075,7 @@ return ENGINE;
     } else h += '<p>Your guild sign-up has not loaded yet. Open the Guild page once.</p>';
 
     if (g.box && !g.box.hidden) h += button('partnerOpen', 'Open the guild panel', 'mwc-btn');
-    h += '<div class="mwc-set">' + toggle('partnerFloat', 'Floating guild button', prefs.partnerFloat ? 'Shown' : 'Hidden', 'wide') + '</div>';
+    h += '<div class="mwc-set">' + onOff('partnerFloat', 'Floating guild button') + '</div>';
 
     h += '<h3>Guild script</h3>';
     const sent = (x) => (x > 0 ? clock(x) : 'not yet');
@@ -3097,11 +3222,15 @@ return ENGINE;
   function nowTab() {
     const list = todo();
     let h = '';
+    let level = '';
     for (const x of list) {
+      if (x.level !== level) { level = x.level; h += `<h3>${{ act: 'To do', good: 'Worth a look', info: 'Good to know' }[level]}</h3>`; }
       const inner = `<span class="mwc-dot ${x.level}"><b>${esc(x.title)}</b></span>${x.sub ? `<small class="in">${esc(x.sub)}</small>` : ''}`;
       h += x.go ? button('tab', inner, 'mwc-row', ` data-id="${x.go}"`) : `<div class="mwc-row">${inner}</div>`;
     }
     const others = Object.keys(characters).filter((id) => String(id) !== String(player.id)).length;
+    const asks = [['money', iron() ? 'What gives most XP?' : 'What earns most?'], ['gear', iron() ? 'Am I wearing my best?' : 'Which gear next?'], ['abilities', 'Which ability to level?'], ['combat', 'Where to fight?'], ['scrolls', 'Which scroll to use?'], ['tokens', 'What to buy with lab tokens?']];
+    h += `<h3>Quick answers</h3><div class="mwc-asks">${asks.map(([id, text]) => button('tab', text, '', ` data-id="${id}"`)).join('')}</div>`;
     if (!others) h += '<p class="mwc-foot">Open each of your other characters once, and this list also shows when they stop.</p>';
     return h;
   }
@@ -3144,6 +3273,31 @@ return ENGINE;
   // What the queue already holds of one action, or Infinity.
   const queuedOf = (hrid) => queue().filter((a) => a.actionHrid === hrid).reduce((n, a) => n + (a.hasMaxCount ? Math.max(0, (a.maxCount || 0) - (a.currentCount || 0)) : Infinity), 0);
 
+  // Coins per hour of each open task, its reward included.
+  function taskMoney() {
+    if (iron() || !market) return '';
+    let h = '';
+    const quests = openTasks().filter((q) => q.actionHrid);
+    const tasks = quests.map((q) => {
+      const r = profitOf(q.actionHrid);
+      if (!r || !r.canDo) return null;
+      const hours = taskHours(r, q.goalCount - q.currentCount);
+      let gifts = [];
+      try { gifts = JSON.parse(q.itemRewardsJSON || '[]'); } catch (e) { /* no rewards shown */ }
+      const coins = gifts.filter((g) => g.itemHrid === COIN).reduce((s, g) => s + g.count, 0);
+      const rest = gifts.filter((g) => g.itemHrid !== COIN).map((g) => g.count + ' ' + itemName(g.itemHrid).toLowerCase()).join(', ');
+      return { r, hours, rate: r.profitPerHour == null ? null : (r.profitPerAction * (q.goalCount - q.currentCount) + coins) / hours, left: q.goalCount - q.currentCount, rest };
+    }).filter(Boolean).sort((a, b) => (b.rate || -1e99) - (a.rate || -1e99));
+    if (tasks.length) {
+      h += '<h3>What each task earns</h3>';
+      for (const t of tasks) {
+        h += `<div class="mwc-row"><span class="mwc-line"><b>${esc(t.r.name)}</b><b class="num ${tone(t.rate)}">${t.rate == null ? '?' : signed(t.rate)}/h</b></span>`
+          + `<small>${full(t.left)} left, ${fmtTime(t.hours)}.${t.rest ? ' Also ' + esc(t.rest) + '.' : ''}</small></div>`;
+      }
+    }
+    return h;
+  }
+
   function tasksTab() {
     const done = finishedTasks();
     const all = taskTotals();
@@ -3175,7 +3329,8 @@ return ENGINE;
           + (note ? `<small class="${low || queued < t.left ? 'gold' : 'up'}">${esc(note)}</small>` : '') + '</div>';
       }
     }
-    return h + `<p class="mwc-foot">The big number is how many actions${groups.monsters ? ' (or kills)' : ''} are left for all those tasks together.${prefs.cards ? ' Open the action in the game to fill it in with one tap.' : ''}</p>`;
+    return h + taskMoney() + about(`The big number is how many actions${groups.monsters ? ' (or kills)' : ''} are left for all those tasks together.${prefs.cards ? ' Open the action in the game to fill it in with one tap.' : ''}`,
+      iron() || !market ? '' : 'What a task earns includes its coin reward. Monster tasks are left out there.');
   }
 
   /* ---------- tab: Money ---------- */
@@ -3192,7 +3347,7 @@ return ENGINE;
       if (skill === 'all') { if (seen.has(r.type)) continue; seen.add(r.type); }
       h += `<div class="mwc-row"><span class="mwc-line"><b>${esc(r.name)}</b><b class="num up">${fmt(r.xpPerHour)} XP/h</b></span><small>${esc([skill === 'all' ? cap(slugOf(r.type)) : '', levelText(r.type, r.xpPerHour), hours === Infinity ? '' : 'materials for ' + longTime(hours)].filter(Boolean).join(', '))}</small></div>`;
     }
-    return h + '<p class="mwc-foot">Ironcow characters cannot use the market, so this ranks by XP. Recipes you have under half an hour of materials for are left out.</p>';
+    return h + about('Ironcow characters cannot use the market, so this ranks by XP. Recipes you have under half an hour of materials for are left out.');
   }
 
   function moneyTab() {
@@ -3201,19 +3356,7 @@ return ENGINE;
     const type = prefs.moneySkill === 'all' ? null : '/action_types/' + prefs.moneySkill;
     const list = all.filter((r) => (!type || r.type === type) && (prefs.thin || r.share < THIN));
     let h = '<div class="mwc-set">' + select('moneySkill', 'Skill', option('all', 'All skills', prefs.moneySkill) + SKILLS.filter((s) => s !== 'enhancing').map((s) => option(s, cap(s), prefs.moneySkill)).join(''), 'wide')
-      + tradeToggles() + toggle('thin', 'Things you can barely trade', prefs.thin ? 'Shown' : 'Hidden', 'wide') + '</div>';
-
-    const quests = Object.values(player.quests).filter((q) => q.actionHrid && q.goalCount > q.currentCount);
-    const tasks = quests.map((q) => {
-      const r = profitOf(q.actionHrid);
-      if (!r || !r.canDo) return null;
-      const hours = taskHours(r, q.goalCount - q.currentCount);
-      let gifts = [];
-      try { gifts = JSON.parse(q.itemRewardsJSON || '[]'); } catch (e) { /* no rewards shown */ }
-      const coins = gifts.filter((g) => g.itemHrid === COIN).reduce((s, g) => s + g.count, 0);
-      const rest = gifts.filter((g) => g.itemHrid !== COIN).map((g) => g.count + ' ' + itemName(g.itemHrid).toLowerCase()).join(', ');
-      return { r, hours, rate: r.profitPerHour == null ? null : (r.profitPerAction * (q.goalCount - q.currentCount) + coins) / hours, left: q.goalCount - q.currentCount, rest };
-    }).filter(Boolean).sort((a, b) => (b.rate || -1e99) - (a.rate || -1e99));
+      + '</div>' + options([sayBuy(), saySell(), prefs.thin ? 'hard to sell shown' : ''], tradeToggles() + onOff('thin', 'Show things you can barely trade'));
 
     if (!list.length) h += '<p>Nothing with known prices here. Switch buying or selling, or show things you can barely trade.</p>';
     list.slice(0, 25).forEach((r) => {
@@ -3224,15 +3367,7 @@ return ENGINE;
         + (r.share >= THIN ? `<small class="gold">${esc(thinText(r))}</small>` : ''), 'mwc-row', ` data-id="${esc(id)}" aria-expanded="${open}"`);
       if (open) h += `<div class="mwc-more">${priceWarnings(r)}${breakdown(r)}<p class="mwc-foot">Based on ${esc(setupText(r.type))}.</p></div>`;
     });
-    if (tasks.length) {
-      h += '<h3>Your tasks</h3>';
-      for (const t of tasks) {
-        h += `<div class="mwc-row"><span class="mwc-line"><b>${esc(t.r.name)}</b><b class="num ${tone(t.rate)}">${t.rate == null ? '?' : signed(t.rate)}/h</b></span>`
-          + `<small>${full(t.left)} left, ${fmtTime(t.hours)}.${t.rest ? ' Also ' + esc(t.rest) + '.' : ''}</small></div>`;
-      }
-      h += '<p class="mwc-foot">Task figures include the coin reward. Monster tasks are left out.</p>';
-    }
-    return h + '<p class="mwc-foot">Your own materials count at market price, because you could sell them instead. Enhancing is left out.</p>';
+    return h + about('Profit per hour after tax, with your gear, drinks and buffs. Tap a row for the details.', 'Your own materials count at market price, because you could sell them instead. Enhancing is left out.');
   }
 
   /* ---------- tab: Gear ---------- */
@@ -3254,11 +3389,11 @@ return ENGINE;
     const res = upgradesOf(target, iron() && target.hrid ? 'xp' : prefs.goal);
     const list = iron() ? [] : rankUpgrades(res, { sellOld: prefs.oldGear === 'sell', coins: prefs.limit === 'coins' ? player.coins : null });
     const info = goalInfo(target, res.base);
-    let h = iron() ? '' : '<div class="mwc-set">' + toggle('goal', 'Improve', info.label)
+    let h = iron() ? '' : options(['improve ' + info.label.toLowerCase().replace('xp', 'XP'), prefs.limit === 'coins' ? 'up to your ' + fmt(player.coins) : 'any price', prefs.oldGear === 'sell' ? 'sell old gear' : 'keep old gear', sayBuy()], toggle('goal', 'Improve', info.label)
       + toggle('limit', 'Price limit', prefs.limit === 'coins' ? 'Your ' + fmt(player.coins) : 'None')
       + toggle('oldGear', 'Old gear', prefs.oldGear === 'sell' ? 'Sell it' : 'Keep it')
-      + toggle('buy', 'Buying', prefs.buy === 'order' ? 'With buy orders' : 'Instantly') + '</div>';
-    if (res.base == null) return h + '<p class="mwc-warn">Profit is unknown for this action, so gear cannot be ranked by it. Tap Improve to rank by XP.</p>';
+      + toggle('buy', 'Buying', prefs.buy === 'order' ? 'With buy orders' : 'Instantly'));
+    if (res.base == null) return h + '<p class="mwc-warn">Profit is unknown for this action, so gear cannot be ranked by it. Tap Change, then Improve, to rank by XP.</p>';
     for (const w of res.wear) h += `<p class="mwc-warn">You already own better: put ${esc(gearName(w.item.itemHrid, enhOf(w.item)))} in this loadout (${info.gain(w)}).</p>`;
     if (iron()) h += res.wear.length ? '' : '<p>You are using the best gear you own for this.</p>';
     else if (!list.length) h += `<p>${res.options.length ? 'Nothing within your price limit.' : 'No gear on the market that you can wear improves this.'}</p>`;
@@ -3276,7 +3411,7 @@ return ENGINE;
       h += (o.others.length ? '' : '<tr><td>No other sensible choice in this slot.</td></tr>') + '</tbody></table></div>';
     });
     const what = target.hrid ? gameData.actionDetailMap[target.hrid].name : cap(slugOf(target.type));
-    return h + `<p class="mwc-foot">For ${esc(what)}, starting from ${esc(setupText(target.type))}. ${iron() ? '' : 'Prices come from an hourly list. Open the market from here to check: the numbers then update to what is really on sale.'}</p>`;
+    return h + about(`For ${esc(what)}, starting from ${esc(setupText(target.type))}.`, iron() ? '' : 'Prices come from an hourly list. Open the market from here to check: the numbers then update to what is really on sale.');
   }
 
   function gearTab() {
@@ -3336,7 +3471,7 @@ return ENGINE;
     const loadouts = combatLoadouts();
     let h = '<div class="mwc-set">' + select('loadout', 'Gear and abilities',
       (loadouts.length > 1 ? option('all', 'Compare all combat loadouts', chosen) : '') + loadouts.map((l) => option(String(l.id), l.name, chosen)).join('') + option('now', 'What I am using now', chosen), 'wide')
-      + select('xpSkill', 'XP to compare', option('all', 'Rank by total XP', prefs.xpSkill) + COMBAT_SKILLS.map((k) => option(k, 'Rank by ' + cap(k) + ' XP', prefs.xpSkill)).join(''), 'wide') + (iron() ? '' : tradeToggles()) + '</div>';
+      + select('xpSkill', 'XP to compare', option('all', 'Rank by total XP', prefs.xpSkill) + COMBAT_SKILLS.map((k) => option(k, 'Rank by ' + cap(k) + ' XP', prefs.xpSkill)).join(''), 'wide') + '</div>' + tradeOptions();
     h += combat.running ? progressBar(combat.p) + button('combatStop', `Stop (${Math.round(combat.p * 100)}%)`, 'mwc-btn')
       : button('combatRun', list.length ? 'Simulate again' : 'Find my best zone', 'mwc-btn main');
     if (combat.error) h += `<p class="mwc-warn">${esc(combat.error)}</p>`;
@@ -3375,11 +3510,91 @@ return ENGINE;
       for (const x of Object.values(combat.rows).filter((x) => x.loadout === r.loadout && x.zone === r.zone && x.tier !== r.tier).sort((a, b) => a.tier - b.tier)) {
         h += `<tr><td>At T${x.tier}: ${x.deaths < 0.05 ? 'no deaths' : Number(x.deaths.toFixed(1)) + ' deaths/h'}</td><td class="num">${fmt(x.total)} XP/h</td></tr>`;
       }
-      h += '</tbody></table></div>';
+      h += '</tbody></table>' + button('abilFor', 'Which ability to level for this zone', 'mwc-btn', ` data-id="${esc(key + '|' + r.tier)}" style="margin:10px 0 0"`) + '</div>';
     });
     return h + (list.length
-      ? `<p class="mwc-foot">Simulated ${esc(clock(combat.at))}. Small differences between zones are luck. Active scrolls are left out.${iron() ? '' : ' Profit is the loot if you sell it all, minus the food and drinks used, at market price even if you make them yourself. Tap a zone for the details.'}</p>`
+      ? about(`Simulated ${esc(clock(combat.at))}. Small differences between zones are luck. Active scrolls are left out.${iron() ? '' : ' Profit is the loot if you sell it all, minus the food and drinks used, at market price even if you make them yourself. Tap a zone for the details.'}`)
       : combat.running ? '' : '<p class="mwc-foot">Simulates every zone and tier outside dungeons with your levels, gear, abilities, food and buffs. Keep the game open while it runs. All loadouts together take a few minutes.</p>');
+  }
+
+  /* ---------- tab: ability upgrades ---------- */
+
+  // Per ability what a level adds, from the saved simulations. money: coins per hour instead of XP.
+  function liftGains(money) {
+    const ctx = baseContext();
+    const runs = (id) => Object.keys(lift.rows).filter((k) => k.startsWith(id + '#')).map((k) => lift.rows[k])
+      .map((r) => (money ? lootValue(ctx, r) - supplies(r).sum : r.total));
+    const base = runs('base');
+    if (base.length < 4) return null;
+    const out = {};
+    for (const [hrid, step] of Object.entries(lift.meta.steps)) {
+      const more = runs(hrid);
+      if (more.length >= 4) out[hrid] = gainPerLevel(base, more, step);
+    }
+    return out;
+  }
+
+  function abilitiesTab() {
+    const place = liftPlace();
+    const setup = combatInput(place.loadout);
+    const noCoins = iron();
+    const money = prefs.abilGoal === 'money' && !noCoins;
+    const loadouts = combatLoadouts();
+    let h = '<div class="mwc-set">' + select('abilLoadout', 'Loadout', loadouts.map((l) => option(String(l.id), l.name, place.loadout)).join('') + option('now', 'What I am using now', place.loadout), 'wide')
+      + (place.zones.length ? select('abilZone', 'Zone', place.zones.map((z) => option(z.zone + '|' + z.tier, 'In ' + zoneName(z.zone, z.tier), place.at.zone + '|' + place.at.tier)).join(''), 'wide') : '')
+      + select('abilStep', 'Levels to add', [1, 5, 10, 20].map((n) => option(n, `Raise by ${plural(n, 'level')}`, prefs.abilStep)).join(''), 'wide') + '</div>';
+    if (!noCoins) h += options([money ? 'rank by profit' : 'rank by XP', sayBuy(), money ? saySell() : ''], toggle('abilGoal', 'Rank by', money ? 'Profit per hour' : 'XP per hour', 'wide') + tradeToggles());
+    if (setup.error) return h + `<p class="mwc-warn">${esc(setup.error)}</p>`;
+    if (!place.at) return h + '<p>First find out where this loadout fights best. Then the abilities can be compared there.</p>' + button('tab', 'Go to Zones', 'mwc-btn main', ' data-id="combat"');
+
+    const fits = Boolean(lift.meta) && lift.sig === liftSignature(place, setup);
+    const gains = fits ? liftGains(money) : null;
+    h += lift.running ? progressBar(lift.p) + button('liftStop', `Stop (${Math.round(lift.p * 100)}%)`, 'mwc-btn') : button('liftRun', gains ? 'Simulate again' : 'Compare my abilities', 'mwc-btn main');
+    if (lift.error) h += `<p class="mwc-warn">${esc(lift.error)}</p>`;
+    const why = about('Each ability is simulated 40 levels higher in this zone, and the difference is divided by 40. One level alone changes less than luck does, so treat small differences between abilities as equal.',
+      'Books count at market price, also the ones you already have, because you could sell those. Abilities also level up by fighting, which is not counted.', 'Only the abilities in this loadout are compared. Results have not been checked against real fights.');
+    if (!gains) return h + (lift.running ? '' : '<p>Shows which ability book gives the most extra ' + (money ? 'profit' : 'XP') + (noCoins ? ' per book' : ' for your coins') + '. Keep the game open while it runs, usually a minute or two.</p>') + why;
+
+    const now = liftLevels(setup.player);
+    if (!lift.running && Object.keys(now).some((k) => Math.abs(now[k] - lift.meta.levels[k]) >= 5)) h += '<p class="mwc-warn">You gained levels since. Simulate again for sharper numbers.</p>';
+    if (money && supplies(lift.rows[Object.keys(lift.rows)[0]]).missing) h += '<p class="mwc-warn">Some food or drinks have no market price, so they are left out of the profit.</p>';
+    const books = cached('abilityBooks', () => abilityBooks(gameData));
+    const ctx = baseContext();
+    const have = stock();
+    const unit = (v) => `${signed(v)}${money ? '/h' : ' XP/h'}`;
+    const at = (hrid, n) => {
+      const g = gains[hrid];
+      const c = bookCost(ctx, player.abilities[hrid] || {}, books[hrid], n, have[(books[hrid] || {}).hrid]);
+      if (!c) return null;
+      const gain = g.gain * c.levels;
+      const price = noCoins ? c.books : c.value;
+      return { c, gain, score: price == null ? null : gain / Math.max(1, price) };
+    };
+    const rate = (x) => (noCoins ? '' : x.score == null ? 'no price for the book' : money ? `pays back in ${longTime(x.c.value / x.gain)}` : `${signed(x.score * 1e6)} XP/h per 1M coins`);
+    const rows = Object.keys(gains).map((hrid) => ({ hrid, g: gains[hrid], x: at(hrid, prefs.abilStep) })).filter((y) => y.x);
+    const good = rows.filter((y) => y.g.clear).sort((a, b) => (b.x.score == null ? -1 : b.x.score) - (a.x.score == null ? -1 : a.x.score));
+    const level = (hrid) => (player.abilities[hrid] || {}).level;
+    if (good.length) h += `<h3>${noCoins ? 'Most XP per book first' : money ? 'Fastest payback first' : 'Most XP for your coins first'}</h3>`;
+    for (const { hrid, g, x } of good) {
+      const book = books[hrid];
+      const open = view.row === hrid;
+      const c = x.c;
+      const buy = !c.buy ? `You have the ${plural(c.books, 'book')} for this` : `${noCoins ? 'Needs' : 'Buy'} ${full(c.buy)} ${c.have ? 'more ' : ''}${c.buy === 1 ? 'book' : 'books'}${noCoins || c.coins == null ? '' : ` for ${fmt(c.coins)}${c.approx ? ', a guess' : ''}`}`;
+      h += `<div class="mwc-item${open ? ' open' : ''}">` + button('row', icon(hrid) + `<span><span class="mwc-line"><b>${esc(abilityName(hrid))} ${level(hrid)} \u2192 ${c.to}</b><b class="num up">${unit(x.gain)}</b></span><small>${buy}.</small>${rate(x) ? `<small class="lav">${cap(rate(x))}</small>` : ''}</span>`, 'mwc-row', ` data-id="${esc(hrid)}" aria-expanded="${open}"`) + goButton(book.hrid, 0) + '</div>';
+      if (!open) continue;
+      h += `<div class="mwc-more"><table><thead><tr><th>To level</th><th>Books</th>${noCoins ? '' : '<th>Worth</th>'}<th>Adds</th></tr></thead><tbody>`;
+      for (const n of [1, 5, 10, 20, 40]) {
+        const y = at(hrid, n);
+        if (y && y.c.levels === n) h += `<tr><td>${y.c.to}${rate(y) ? `<small style="display:block">${rate(y)}</small>` : ''}</td><td class="num">${full(y.c.books)}</td>${noCoins ? '' : `<td class="num">${y.c.value == null ? '?' : fmt(y.c.value)}</td>`}<td class="num up">${unit(y.gain)}</td></tr>`;
+      }
+      h += `</tbody></table><p class="mwc-foot">${unit(g.gain)} per level, give or take ${fmt(2 * g.err)}. One book gives ${full(book.xp)} ability XP. You have ${full(c.have)}.${c.known ? '' : ' Your progress within this level is unknown, so it may take fewer.'}${c.enough ? '' : ' More books than are listed now.'}</p>`;
+      const trade = volumeOf(ctx, book.hrid) * 24;
+      if (!noCoins && c.buy > trade) h += '<p class="mwc-warn">That is more than about a day of trade, so the price may rise while you buy.</p>';
+      h += '</div>';
+    }
+    const flat = rows.filter((y) => !y.g.clear);
+    if (flat.length) h += `<div class="mwc-row"><b>${good.length ? 'No clear gain here' : 'No ability gives a clear gain here'}</b><small>${esc(flat.map((y) => abilityName(y.hrid)).join(', '))}. Levels add too little in this zone to tell from luck.</small></div>`;
+    return h + why;
   }
 
   /* ---------- tab: Labyrinth ---------- */
@@ -3409,14 +3624,8 @@ return ENGINE;
         + (t.sig !== tuneSignature(j) && !tune.running ? '<small class="gold">Your setup changed since. Search again to update.</small>' : '') + '</div>';
     }
     const spare = combatLoadouts().filter((l) => !jobs.some((j) => j.id === String(l.id)));
-    return h + `<p class="mwc-foot">Tries the abilities you have learned, at the levels you have them, against the monsters each loadout is used for. New ones have a gold border. The order matters: number 1 is the special slot, and the rest are cast in this order when ready. Ability triggers are your own, or the game's standard ones. Sets that come out close to each other are equally good.</p>`
-      + (spare.length ? `<p class="mwc-foot">Not used for any monster: ${esc(spare.map((l) => l.name).join(', '))}.</p>` : '');
-  }
-
-  function labTab() {
-    const views = '<div class="mwc-two three">' + [['rooms', 'Rooms'], ['gear', 'Best gear'], ['abilities', 'Best abilities']].map(([id, name]) => button('labView', name, '', ` data-id="${id}" aria-pressed="${prefs.labView === id}"`)).join('') + '</div>';
-    if (prefs.labView === 'gear') return views + labTarget() + outfitHtml();
-    return views + (prefs.labView === 'abilities' ? labTarget() + tuneHtml() : labRooms());
+    return h + about(`Tries the abilities you have learned, at the levels you have them, against the monsters each loadout is used for. New ones have a gold border. The order matters: number 1 is the special slot, and the rest are cast in this order when ready. Ability triggers are your own, or the game's standard ones. Sets that come out close to each other are equally good.`,
+      spare.length ? `Not used for any monster: ${esc(spare.map((l) => l.name).join(', '))}.` : '');
   }
 
   const levelGain = (g) => { const n = Number(g.toFixed(g < 10 ? 1 : 0)); return '+' + n + (n === 1 ? ' level' : ' levels'); };
@@ -3454,10 +3663,10 @@ return ENGINE;
     const jobs = outfitJobs();
     const found = jobs.filter((j) => outfit.rows[j.id]);
     const old = jobs.filter((j) => (outfit.rows[j.id] || {}).sig !== outfitSignature(j));
-    let h = iron() ? '' : '<div class="mwc-set">' + toggle('labPick', 'Put first', prefs.labPick === 'gain' ? 'Most levels' : 'Cheapest per level')
+    let h = iron() ? '' : options([prefs.labPick === 'gain' ? 'most levels first' : 'cheapest per level first', prefs.limit === 'coins' ? 'up to your ' + fmt(player.coins) : 'any price', prefs.oldGear === 'sell' ? 'sell old gear' : 'keep old gear', sayBuy()], toggle('labPick', 'Put first', prefs.labPick === 'gain' ? 'Most levels' : 'Cheapest per level')
       + toggle('limit', 'Price limit', prefs.limit === 'coins' ? 'Your ' + fmt(player.coins) : 'None')
       + toggle('oldGear', 'Old gear', prefs.oldGear === 'sell' ? 'Sell it' : 'Keep it')
-      + toggle('buy', 'Buying', prefs.buy === 'order' ? 'With buy orders' : 'Instantly') + '</div>';
+      + toggle('buy', 'Buying', prefs.buy === 'order' ? 'With buy orders' : 'Instantly'));
     h += '<h3>Combat loadouts</h3>';
     if (!jobs.length) h += '<p class="mwc-warn">Choose a loadout for each monster on the Automation tab first.</p>';
     else {
@@ -3480,9 +3689,9 @@ return ENGINE;
         : `<div class="mwc-row"><b>${esc(loadoutName(g.id))}</b><small>Calculating\u2026</small></div>`;
     }
     const spare = combatLoadouts().filter((l) => !jobs.some((j) => j.id === String(l.id)));
-    return h + '<p class="mwc-foot">Levels gained is the average over the rooms each loadout is used for, for one new piece at a time. Tap a row for the rooms and the other slots. Monster rooms are simulated, so differences of a level or two are rough.</p>'
-      + '<p class="mwc-foot">Only gear on the market that you can wear, plus what you own. Weapons keep the same combat style and the same hands. Skilling rooms go up in jumps, so a small upgrade can add nothing there.</p>'
-      + (spare.length ? `<p class="mwc-foot">Not used for any monster: ${esc(spare.map((l) => l.name).join(', '))}.</p>` : '');
+    return h + about('Levels gained is the average over the rooms each loadout is used for, for one new piece at a time. Tap a row for the rooms and the other slots. Monster rooms are simulated, so differences of a level or two are rough.',
+      'Only gear on the market that you can wear, plus what you own. Weapons keep the same combat style and the same hands. Skilling rooms go up in jumps, so a small upgrade can add nothing there.',
+      spare.length ? `Not used for any monster: ${esc(spare.map((l) => l.name).join(', '))}.` : '');
   }
 
   function labTarget() {
@@ -3648,7 +3857,7 @@ return ENGINE;
     const unit = (r) => (byXp || r.xp ? ' XP' : '');
     const top = rows.find((r) => !r.xp);
     const open = view.row === 'tokens';
-    let h = `<h3>Best use of lab tokens</h3><p>You have <b class="num">${full(tokens)}</b> ${tokens === 1 ? 'token' : 'tokens'}. ${byXp ? 'XP' : 'Coins'} per token:</p>`;
+    let h = `<p>You have <b class="num">${full(tokens)}</b> ${tokens === 1 ? 'token' : 'tokens'}. ${byXp ? 'XP' : 'Coins'} per token:</p>`;
     if (!rows.length && !capes.length) h += '<p class="mute">Nothing in the shop helps with this.</p>';
     for (const r of open ? rows : rows.slice(0, 4)) {
       h += `<div class="mwc-item"><div class="mwc-row">${icon(r.x.hrid)}<span><span class="mwc-line"><b>${esc(itemName(r.x.hrid))}</b><b class="num ${r === top ? 'up' : r.xp ? 'lav' : ''}">${fmt(r.per)}${unit(r)}</b></span>`
@@ -3663,18 +3872,21 @@ return ENGINE;
     }
     if (unsold.length) h += `<p class="mwc-foot">No ${prefs.sell === 'order' ? 'market price' : 'buyers'} right now: ${esc(unsold.join(', '))}.</p>`;
     if (note) h += `<p class="mwc-foot">${note}</p>`;
-    return h + `<p class="mwc-foot">A scroll is only worth this if you use it on the action shown, 30 minutes each. ${byXp ? '' : 'Items count at the current market price, after tax. '}Prices of lab upgrades are not in the game data, so those are not compared.</p><h3>Scrolls</h3>`;
+    return h + `<p class="mwc-foot">A scroll is only worth this if you use it on the action shown, 30 minutes each. ${byXp ? '' : 'Items count at the current market price, after tax. '}Prices of lab upgrades are not in the game data, so those are not compared.</p>`;
   }
 
-  function scrollTab() {
+  const scrollTab = () => scrollBody(() => {});
+
+  // The same choice as on the Scrolls page, with the shop instead of the scrolls under it.
+  function tokensTab() {
     let gains = [];
     let actions = [];
     let note = '';
     const html = scrollBody((list, on, why) => { gains = list; actions = on; note = why || ''; });
-    return html.replace('<!--tokens-->', () => tokenHtml(gains, actions, note));
+    return html.split('<!--head-->')[0] + (tokenHtml(gains, actions, note) || '<p>The game data does not list the Labyrinth Shop yet. Reload the page once.</p>');
   }
 
-  // report(gains, actions, note) hands what was worked out to the token list above it.
+  // report(gains, actions, note) hands what was worked out to the token page.
   function scrollBody(report) {
     const scrolls = scrollList(gameData);
     if (!scrolls.length) return '<p class="mwc-warn">The game data does not list any scrolls yet. Reload the page once.</p>';
@@ -3691,7 +3903,7 @@ return ENGINE;
     if (!['now', 'best', 'combat'].includes(pick) && !tops.some((r) => idOf(r) === pick)) pick = work && !work.combat ? 'now' : 'best';
     const fightName = fight ? zoneName(fight.zone, fight.tier) : 'no zone known yet';
     let h = '<div class="mwc-set">' + select('scrollFor', 'Compare for', (work && !work.combat ? option('now', 'Now: ' + work.name, pick) : '') + option('best', 'Best use of each scroll', pick) + option('combat', 'Combat: ' + fightName, pick)
-      + tops.map((r) => option(idOf(r), `${cap(slugOf(r.type))}: ${r.name}`, pick)).join(''), 'wide') + (iron() ? '' : tradeToggles()) + '</div><!--tokens-->';
+      + tops.map((r) => option(idOf(r), `${cap(slugOf(r.type))}: ${r.name}`, pick)).join(''), 'wide') + '</div>' + tradeOptions() + '<!--head-->';
 
     const amount = (g) => (!g ? '<b class="mute">?</b>' : byXp || (!g.coins && g.xp) ? `<b class="num ${tone(g.xp)}">${signed(g.xp)} XP</b>` : `<b class="num ${g.coins ? tone(g.coins) : 'mute'}">${g.coins == null ? 'no price' : g.coins ? signed(g.coins) : '0'}</b>`);
     const row = (s, g, sub, more) => {
@@ -3704,10 +3916,11 @@ return ENGINE;
     const extraXp = (g) => (g && !byXp && g.coins && g.xp ? `${signed(g.xp)} XP` : '');
     const sorted = (list) => list.sort((a, b) => worth(b.g) - worth(a.g) || ((b.g && b.g.xp) || 0) - ((a.g && a.g.xp) || 0));
 
+    const toScrolls = `Combat scrolls are only compared after you simulate them. ${button('scrollFight', 'Go to that', 'mwc-link', ' style="margin:0"')}`;
     if (pick === 'combat') {
       const known = fight && fightGains(fight);
-      report(known ? scrolls.filter((s) => s.works(COMBAT)).map((s) => ({ s, g: known[s.slug], on: fightName })) : [], [], known ? '' : 'Simulate the scrolls below to compare them here too.');
-      if (!fight) return h + '<p>Start a fight, or find your best zone on the Combat tab. Then scrolls can be compared here.</p>';
+      report(known ? scrolls.filter((s) => s.works(COMBAT)).map((s) => ({ s, g: known[s.slug], on: fightName })) : [], [], known ? '' : toScrolls);
+      if (!fight) return h + '<p>Start a fight, or find your best zone under Combat. Then scrolls can be compared here.</p>';
       const g = fightGains(fight);
       h += fights.running ? progressBar(fights.p) + button('scrollStop', `Stop (${Math.round(fights.p * 100)}%)`, 'mwc-btn') : button('scrollRun', g ? 'Simulate again' : 'Simulate the scrolls', 'mwc-btn main');
       if (fights.error) h += `<p class="mwc-warn">${esc(fights.error)}</p>`;
@@ -3728,7 +3941,7 @@ return ENGINE;
         uses.sort((a, b) => plain(b) - plain(a));
         return { s, uses, g: uses[0] && uses[0].g };
       });
-      report(list.filter((y) => y.uses.length).map((y) => ({ s: y.s, g: y.g, on: y.uses[0].name })), tops, g ? '' : 'To include combat scrolls, pick Combat above and simulate them.');
+      report(list.filter((y) => y.uses.length).map((y) => ({ s: y.s, g: y.g, on: y.uses[0].name })), tops, g ? '' : toScrolls);
       for (const x of sorted(list.filter((y) => y.uses.length))) {
         h += row(x.s, x.g, 'Best on ' + x.uses[0].name, () => '<table><tbody>' + x.uses.slice(0, 6).map((u) => `<tr><td>${esc(u.name)}</td><td>${amount(u.g)}</td></tr>`).join('') + '</tbody></table>');
       }
@@ -3746,7 +3959,7 @@ return ENGINE;
       const none = scrolls.filter((s) => !s.works(what.type));
       if (none.length) h += `<p class="mwc-foot">No effect here: ${esc(none.map((s) => itemName(s.hrid).replace(/^Scroll Of /i, '')).join(', '))}.</p>`;
     }
-    return h + '<p class="mwc-foot">Scrolls do nothing in the Labyrinth or in guild trials. Extra items count at market price, with your saved loadout and drinks.</p>';
+    return h + about('Scrolls do nothing in the Labyrinth or in guild trials. Extra items count at market price, with your saved loadout and drinks.');
   }
 
   /* ---------- new versions of this script ---------- */
@@ -3802,9 +4015,8 @@ return ENGINE;
   /* ---------- tab: Settings ---------- */
 
   function settingsTab() {
-    const onOff = (key, title) => toggle(key, title, prefs[key] ? 'Shown' : 'Hidden');
     return '<h3>Updates</h3>' + updateHtml() + (view.linkNote ? `<p class="up">${esc(view.linkNote)}</p>` : '') + '<h3>Prices</h3><div class="mwc-set">' + tradeToggles() + toggle('keep', 'Keep back in sell advice', prefs.keep ? '1 of each item' : 'Nothing', 'wide') + '</div>'
-      + '<h3>In the game</h3><div class="mwc-set">' + onOff('tiles', 'Profit on skill tiles') + onOff('cards', 'Profit card on actions')
+      + '<h3>Show in the game</h3><div class="mwc-set">' + onOff('tiles', 'Profit on skill tiles') + onOff('cards', 'Profit card on actions')
       + onOff('market', 'Price advice on the market') + onOff('labBadges', 'Labyrinth advice') + onOff('guild', 'Guild shopping list') + onOff('ranks', 'Next rank on leaderboards') + onOff('names', 'Stop times at character select') + '</div>'
       + '<h3>Help</h3>' + button('report', 'Copy a problem report', 'mwc-btn') + button('save', 'Save game data', 'mwc-btn')
       + (view.note ? `<p class="up">${esc(view.note)}</p>` : '')
@@ -3843,7 +4055,22 @@ return ENGINE;
     }, null, 1);
   }
 
-  const TABS = [['now', 'Now', nowTab], ['tasks', 'Tasks', tasksTab], ['money', 'Money', moneyTab], ['gear', 'Gear', gearTab], ['scrolls', 'Scrolls', scrollTab], ['combat', 'Combat', combatTab], ['lab', 'Labyrinth', labTab], ['trials', 'Guild', trialsTab], ['settings', 'Settings', settingsTab]];
+  const PAGES = {
+    now: nowTab, money: moneyTab, tasks: tasksTab, gear: gearTab, scrolls: scrollTab, combat: combatTab, abilities: abilitiesTab,
+    lab: () => labRooms(), labgear: () => labTarget() + outfitHtml(), labsets: () => labTarget() + tuneHtml(), tokens: tokensTab,
+    shrines: shrinesTab, trials: trialsTab, settings: settingsTab,
+  };
+  const art = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+  // Main buttons at the bottom, each with its pages on top.
+  const SECTIONS = [
+    { id: 'now', name: 'Now', art: 'M4 11l8-7 8 7v9h-6v-6h-4v6H4z', pages: [['now', 'Now']] },
+    { id: 'skills', name: 'Skills', art: 'M5 21L15 8M8 5c5-3 11 1 12 7-3-3-6-4-9-3z', pages: [['money', 'Profit'], ['tasks', 'Tasks'], ['gear', 'Gear'], ['scrolls', 'Scrolls']] },
+    { id: 'combat', name: 'Combat', art: 'M20 4l-1 5L9 19l-4-4L15 5zM4 12l8 8M6 18l-3 3', pages: [['combat', 'Zones'], ['abilities', 'Ability upgrades']] },
+    { id: 'lab', name: 'Labyrinth', art: 'M4 20V4h16v16H8V8h8v8h-4v-4', pages: [['lab', 'Rooms'], ['labgear', 'Gear'], ['labsets', 'Abilities'], ['tokens', 'Tokens']] },
+    { id: 'guild', name: 'Guild', art: 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z', pages: [['shrines', 'Shrines'], ['trials', 'Trials']] },
+  ];
+  const pagesOf = (sec) => sec.pages.filter(([id]) => id !== 'trials' || partner());
+  const COG = art('M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5v5M8 14.5v5');
 
   /* ---------- the panel and its button in the game's menu ---------- */
 
@@ -3856,7 +4083,7 @@ return ENGINE;
     view.note = '';
     drawPanel();
     drawPartner();
-    const x = panel && panel.querySelector('.mwc-x');
+    const x = panel && panel.querySelector('[data-mwc=close]');
     if (x) x.focus({ preventScroll: true });
   }
 
@@ -3874,25 +4101,28 @@ return ENGINE;
       panel.className = 'mwc mwc-panel';
       panel.setAttribute('role', 'dialog');
       panel.setAttribute('aria-label', 'Companion');
-      panel.innerHTML = '<div class="mwc-top"><div><h2>Companion</h2><small></small></div>' + button('close', '\u2715', 'mwc-x', ' aria-label="Close"') + '</div><div class="mwc-tabs" role="tablist"></div><div class="mwc-body"></div>';
+      panel.innerHTML = '<div class="mwc-top"><div><h2>Companion</h2><small></small></div>' + button('tab', COG, 'mwc-x mwc-cog', ' data-id="settings" aria-label="Settings"') + button('close', '\u2715', 'mwc-x', ' aria-label="Close"') + '</div><div class="mwc-tabs" role="tablist"></div><div class="mwc-body"></div><div class="mwc-main"></div>';
       document.body.appendChild(panel);
     }
     const sub = player.ready ? `${player.name}${marketTime ? ', prices from ' + clock(marketTime * 1000) : ', waiting for prices'}` : 'Waiting for your character';
     const small = panel.querySelector('.mwc-top small');
     if (small.textContent !== sub) small.textContent = sub;
-    const shown = TABS.filter((t) => t[0] !== 'trials' || partner());
-    if (!shown.some((t) => t[0] === prefs.tab)) prefs.tab = 'now';
-    const tabs = panel.querySelector('.mwc-tabs');
-    write(tabs, shown.map(([id, name]) => [id, iron() && id === 'money' ? 'Best XP' : name]).map(([id, name]) => button('tab', name, '', ` data-id="${id}" role="tab" aria-selected="${prefs.tab === id}"`)).join(''));
+    if (!PAGES[prefs.tab] || (prefs.tab === 'trials' && !partner())) prefs.tab = 'now';
+    const page = prefs.tab;
+    const section = SECTIONS.find((x) => x.pages.some(([id]) => id === page));
+    if (section) prefs.pages[section.id] = page;
+    const pages = section ? pagesOf(section) : [];
+    write(panel.querySelector('.mwc-tabs'), pages.length < 2 ? '' : pages.map(([id, name]) => button('tab', iron() && id === 'money' ? 'Best XP' : name, '', ` data-id="${id}" role="tab" aria-selected="${page === id}"`)).join(''));
+    write(panel.querySelector('.mwc-main'), SECTIONS.map((x) => button('section', art(x.art) + x.name, '', ` data-id="${x.id}"${x === section ? ' aria-current="true"' : ''}`)).join(''));
+    panel.querySelector('.mwc-cog').setAttribute('aria-pressed', page === 'settings');
     const body = panel.querySelector('.mwc-body');
-    const tab = shown.find((t) => t[0] === prefs.tab);
     let html;
     if (!gameData || !player.ready) html = '<p>Open a character first. The numbers appear once the game has loaded.</p>';
-    else if (!market && tab[0] !== 'settings' && tab[0] !== 'tasks') html = `<p>${marketError ? 'The price list could not be loaded. It is tried again every 5 minutes.' : 'Loading prices.'}</p>`;
+    else if (!market && page !== 'settings' && page !== 'tasks') html = `<p>${marketError ? 'The price list could not be loaded. It is tried again every 5 minutes.' : 'Loading prices.'}</p>`;
     else {
-      try { html = tab[2](); } catch (e) { note(e, 'tab ' + tab[0]); html = '<p class="mwc-warn">This page hit an error. Copy a problem report under Settings and send it to Claude.</p>'; }
+      try { html = PAGES[page](); } catch (e) { note(e, 'page ' + page); html = '<p class="mwc-warn">This page hit an error. Copy a problem report under Settings and send it to Claude.</p>'; }
     }
-    if (body.dataset.tab !== tab[0]) { body.dataset.tab = tab[0]; body.scrollTop = 0; }
+    if (body.dataset.tab !== page) { body.dataset.tab = page; body.scrollTop = 0; }
     write(body, html);
   }
 
@@ -4246,6 +4476,11 @@ return ENGINE;
     return h + `<p class="mwc-foot">${iron() ? 'Uses what you own, because Ironcow characters cannot buy.' : 'Market listings only. Your own items are not counted, except guild tokens and credits you already have. Amounts are priced at the lowest listing until you have opened that item on the market.'}</p>`;
   }
 
+  function shrinesTab() {
+    if (!shrineRows().length) return '<p>No shrine information yet. Open the Guild page in the game once. Without a guild, this stays empty.</p>';
+    return `<div class="mwc-card">${guildHtml()}</div>`;
+  }
+
   function drawGuildShop() {
     for (const shop of document.querySelectorAll('[class*="GuildPanel_shopTab"]')) {
       const old = shop.querySelector('.mwc-guild');
@@ -4409,7 +4644,7 @@ return ENGINE;
     for (const el of document.querySelectorAll('.mwc-tile,.mwc-act,.mwc-alch,.mwc-market,.mwc-note,.mwc-want,.mwc-cell,.mwc-stop,.mwc-guild,.mwc-swap')) if (!alive.has(el)) el.remove();
   }
 
-  const FLIPS = { buy: ['instant', 'order'], sell: ['instant', 'order'], goal: ['main', 'xp'], limit: ['any', 'coins'], oldGear: ['sell', 'keep'], labPick: ['value', 'gain'], keep: [1, 0] };
+  const FLIPS = { buy: ['instant', 'order'], sell: ['instant', 'order'], goal: ['main', 'xp'], limit: ['any', 'coins'], oldGear: ['sell', 'keep'], labPick: ['value', 'gain'], abilGoal: ['xp', 'money'], keep: [1, 0] };
 
   function onClick(e) {
     const btn = e.target.closest && e.target.closest('[data-mwc]');
@@ -4443,7 +4678,22 @@ return ENGINE;
       if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => done(true), () => done(false)); else done(false);
       return;
     }
-    if (what === 'tab') { prefs.tab = id; view.row = view.slot = null; view.note = view.linkNote = ''; }
+    if (what === 'tab' || what === 'section') {
+      const sec = what === 'section' && SECTIONS.find((x) => x.id === id);
+      const last = sec && pagesOf(sec).find(([p]) => p === prefs.pages[id]);
+      prefs.tab = sec ? (last || sec.pages[0])[0] : id;
+      view.row = view.slot = null;
+      view.opts = view.about = false;
+      view.note = view.linkNote = '';
+    } else if (what === 'opts' || what === 'about') view[what] = !view[what];
+    else if (what === 'abilFor') {
+      const [loadout, zone, tier] = id.split('|');
+      Object.assign(prefs, { abilLoadout: loadout, abilZone: zone + '|' + tier, tab: 'abilities' });
+      view.row = null;
+      view.opts = view.about = false;
+    } else if (what === 'scrollFight') Object.assign(prefs, { scrollFor: 'combat', tab: 'scrolls' });
+    else if (what === 'liftRun') startLift();
+    else if (what === 'liftStop') { if (lift.stop) lift.stop(); }
     else if (what === 'row') view.row = view.row === id ? null : id;
     else if (what === 'slot') view.slot = view.slot === id ? null : id;
     else if (what === 'gearFor') {
@@ -4456,7 +4706,6 @@ return ENGINE;
     else if (what === 'combatStop') { if (combat.stop) combat.stop(); }
     else if (what === 'labRun') startLab();
     else if (what === 'labStop') { if (lab.stop) lab.stop(); }
-    else if (what === 'labView') prefs.labView = id;
     else if (what === 'tuneRun') startTune();
     else if (what === 'tuneStop') { if (tune.stop) tune.stop(); }
     else if (what === 'outfitRun') startOutfit();
@@ -4468,8 +4717,6 @@ return ENGINE;
     if (/^(buy|sell|keep)$/.test(what)) version++;
     savePrefs();
     pass();
-    const tab = what === 'tab' && panel && panel.querySelector('.mwc-tabs [aria-selected=true]');
-    if (tab) tab.scrollIntoView({ block: 'nearest', inline: 'center' });
   }
 
   function onPick(e) {
@@ -4477,9 +4724,10 @@ return ENGINE;
     if (!key) return;
     e.stopPropagation();
     if (key === 'gearAction') view.item = e.target.value;
-    else prefs[key] = key === 'labTarget' ? Number(e.target.value) : e.target.value;
+    else prefs[key] = key === 'labTarget' || key === 'abilStep' ? Number(e.target.value) : e.target.value;
     if (key === 'gearSkill') view.item = view.slot = null;
-    if (key === 'scrollFor') view.row = null;
+    if (key === 'scrollFor' || /^abil/.test(key)) view.row = null;
+    if (key === 'abilLoadout') prefs.abilZone = 'auto';
     savePrefs();
     e.target.blur();
     pass();
